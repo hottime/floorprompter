@@ -1,12 +1,68 @@
 <!doctype html>
-<html lang="en">
+<html lang="ko" class="dark">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>frontend</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <meta name="theme-color" content="#0a0a0a" />
+
+    <!-- 검색 엔진 최적화(SEO) 핵심 타이틀 및 설명 -->
+    <title>FloorPrompter | 목소리 따라 자동 스크롤되는 무료 웹 프롬프터</title>
+    <meta
+      name="description"
+      content="강사·유튜버·발표자를 위한 무료 AI 음성 인식 텔레프롬프터. 말하는 속도에 맞춰 대본이 부드럽게 자동 스크롤되며, 침묵이나 애드리브 시 자동으로 멈춥니다. PDF, DOCX, MD 파일 지원 및 거울 모드 제공."
+    />
+    <meta
+      name="keywords"
+      content="무료 프롬프터, 웹 프롬프터, 텔레프롬프터, 음성 인식 프롬프터, 자동 스크롤 프롬프터, 강의 프롬프터, 유튜브 대본 프롬프터, 발표 프롬프터, 거울 모드 프롬프터, FloorPrompter"
+    />
+    <meta name="author" content="FloorPrompter" />
+    <meta name="robots" content="index, follow" />
+
+    <!-- 카카오톡 / 네이버 블로그 / SNS 링크 공유 미리보기 (Open Graph) -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="FloorPrompter" />
+    <meta property="og:title" content="FloorPrompter - 목소리 따라 자동 스크롤되는 무료 웹 프롬프터" />
+    <meta
+      property="og:description"
+      content="설치·로그인·서버 저장 없이 브라우저에서 바로 쓰는 음성 추적 프롬프터. PDF/DOCX 대본을 올리고 읽기만 하세요."
+    />
+    <meta property="og:locale" content="ko_KR" />
+
+    <!-- 트위터 / X 카드 -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="FloorPrompter - 무료 AI 음성 추적 텔레프롬프터" />
+    <meta
+      name="twitter:description"
+      content="강사의 목소리를 실시간으로 인식해 대본을 부드럽게 스크롤해 주는 무료 웹 프롬프터"
+    />
+
+    <!-- 구글·네이버 검색엔진용 웹 애플리케이션 구조화 데이터 (JSON-LD) -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebApplication",
+        "name": "FloorPrompter",
+        "alternateName": "보이스 텔레프롬프터",
+        "description": "강사와 발표자의 음성을 실시간으로 인식하여 대본(PDF, DOCX, MD, TXT)을 부드럽게 자동 스크롤해 주는 무료 웹 프롬프터",
+        "applicationCategory": "MultimediaApplication",
+        "operatingSystem": "All",
+        "browserRequirements": "Requires Chrome or Edge with Web Speech API support",
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "KRW"
+        },
+        "featureList": [
+          "실시간 음성 인식 자동 스크롤",
+          "침묵 및 애드리브 자동 일시정지",
+          "PDF, DOCX, Markdown 대본 지원",
+          "하프미러용 좌우 반전 거울 모드",
+          "한국어, 영어, 일본어, 중국어 다국어 지원"
+        ]
+      }
+    </script>
   </head>
-  <body>
+  <body class="bg-neutral-950 text-neutral-100 antialiased">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
