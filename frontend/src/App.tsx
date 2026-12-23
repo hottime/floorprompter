@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
-  Mic, MicOff, Upload, FileText, ZoomIn, ZoomOut, PauseCircle, X, Compass, FlipHorizontal, Coffee, Globe
+  Mic, MicOff, Upload, FileText, ZoomIn, ZoomOut, PauseCircle, X, Compass, FlipHorizontal, Coffee, Globe, Check
 } from 'lucide-react';
 import {
   useScriptMatcher,
@@ -10,16 +10,17 @@ import {
 } from './hooks/useScriptMatcher';
 import { parseFileClientSide, parseRawTextToSegments } from './utils/clientParser';
 
-const LANG_OPTIONS: { code: SupportedLang; label: string }[] = [
-  { code: 'ko-KR', label: 'KO' },
-  { code: 'en-US', label: 'EN' },
-  { code: 'ja-JP', label: 'JA' },
-  { code: 'zh-CN', label: 'ZH' },
+const LANG_OPTIONS: { code: SupportedLang; short: string; name: string }[] = [
+  { code: 'ko-KR', short: 'KO', name: '한국어' },
+  { code: 'en-US', short: 'EN', name: 'English' },
+  { code: 'ja-JP', short: 'JA', name: '日本語' },
+  { code: 'zh-CN', short: 'ZH', name: '中文' },
 ];
 
 export default function App() {
   const [segments, setSegments] = useState<ScriptSegment[]>([]);
   const [lang, setLang] = useState<SupportedLang>('ko-KR');
+  const [showLangMenu, setShowLangMenu] = useState<boolean>(false);
   const [fontSize, setFontSize] = useState<number>(38);
   const [isRecording, setIsRecording] = useState<boolean>(false);
   const [lastHeard, setLastHeard] = useState<string>('');
@@ -44,6 +45,7 @@ export default function App() {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const spanRefs = useRef<(HTMLSpanElement | null)[]>([]);
   const virtualScrollRef = useRef<number>(0);
+  const langMenuRef = useRef<HTMLDivElement | null>(null);
 
   const recognitionRef = useRef<any>(null);
   const isRecordingRef = useRef<boolean>(false);
@@ -56,6 +58,20 @@ export default function App() {
   const totalCount = segments.length;
   const readCount = totalCount > 0 ? activeId + 1 : 0;
   const progressPercent = totalCount > 0 ? Math.round((readCount / totalCount) * 100) : 0;
+  const currentLangShort = LANG_OPTIONS.find((l) => l.code === lang)?.short || 'KO';
+
+  // 언어 드롭다운 바깥 영역 클릭 시 자동 닫기
+  useEffect(() => {
+    const handleClickOutside = (e: MouseEvent) => {
+      if (langMenuRef.current && !langMenuRef.current.contains(e.target as Node)) {
+        setShowLangMenu(false);
+      }
+    };
+    if (showLangMenu) {
+      document.addEventListener('mousedown', handleClickOutside);
+    }
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, [showLangMenu]);
 
   const engageManualScroll = useCallback(() => {
     if (!manualScrollRef.current) {
@@ -227,15 +243,14 @@ export default function App() {
     else startRecordingWithLang(lang);
   }, [segments.length, isRecording, stopRecording, startRecordingWithLang, lang]);
 
-  // 언어 수동 전환 시 즉시 해당 언어 음성 모델로 재시작
   const handleLanguageChange = (nextLang: SupportedLang) => {
     setLang(nextLang);
+    setShowLangMenu(false);
     if (isRecording) {
       startRecordingWithLang(nextLang);
     }
   };
 
-  // 대본 로드 시 언어 자동 판별 및 추적 즉시 시작
   const initScriptAndStart = useCallback(
     (parsed: ScriptSegment[]) => {
       const detectedLang = detectScriptLanguage(parsed);
@@ -380,29 +395,44 @@ export default function App() {
         </div>
       )}
 
-      {/* 상단 고정 1줄 컨트롤 바 */}
-      <header className="h-14 bg-neutral-900 border-b border-neutral-800 px-4 flex flex-col justify-between shrink-0 z-10">
-        <div className="flex-1 flex items-center justify-between gap-2 flex-nowrap overflow-hidden">
-          {/* 왼쪽: 상태 아이콘 + 진행률 + 언어 선택기 */}
-          <div className="flex items-center gap-2.5 shrink-0">
+      {/* 상단 고정 1줄 컨트롤 바 (overflow-visible로 드롭다운이 프롬프터 창 위로 오버랩됨) */}
+      <header className="h-14 bg-neutral-900 border-b border-neutral-800 px-3 sm:px-4 flex flex-col justify-between shrink-0 z-30 relative">
+        <div className="flex-1 flex items-center justify-between gap-1.5 flex-nowrap">
+          {/* 왼쪽: 상태 아이콘 + 컴팩트 지구본 언어 드롭다운 + 진행률 */}
+          <div className="flex items-center gap-2 shrink-0">
             {renderStatusBadge()}
 
-            {/* 고정 크기 언어 선택 Pill (KO / EN / JA / ZH) */}
-            <div className="h-8 flex items-center bg-neutral-800 rounded p-0.5 shrink-0" title="음성 인식 언어 선택">
-              <Globe size={13} className="text-neutral-400 mx-1.5 hidden sm:block" />
-              {LANG_OPTIONS.map((opt) => (
-                <button
-                  key={opt.code}
-                  onClick={() => handleLanguageChange(opt.code)}
-                  className={`px-2 py-1 rounded text-[11px] font-mono font-bold transition ${
-                    lang === opt.code
-                      ? 'bg-neutral-600 text-amber-300'
-                      : 'text-neutral-400 hover:text-neutral-200'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
+            {/* 지구본 드롭다운 버튼 (작은 스마트폰에서도 짤리지 않는 컴팩트 크기) */}
+            <div ref={langMenuRef} className="relative">
+              <button
+                onClick={() => setShowLangMenu((prev) => !prev)}
+                title="음성 인식 언어 변경"
+                className="h-9 px-2.5 rounded bg-neutral-800 hover:bg-neutral-700 text-neutral-200 flex items-center gap-1 text-xs font-mono font-bold shrink-0 transition"
+              >
+                <Globe size={15} className="text-amber-400" />
+                <span>{currentLangShort}</span>
+              </button>
+
+              {/* 메인 프롬프트 창 위에 오버랩(z-30)되는 세로 언어 선택 메뉴 */}
+              {showLangMenu && (
+                <div className="absolute left-0 top-11 z-30 w-32 bg-neutral-900 border border-neutral-700 rounded-xl shadow-2xl py-1.5 flex flex-col">
+                  {LANG_OPTIONS.map((opt) => {
+                    const isSelected = lang === opt.code;
+                    return (
+                      <button
+                        key={opt.code}
+                        onClick={() => handleLanguageChange(opt.code)}
+                        className={`px-3.5 py-2 text-left text-xs flex items-center justify-between hover:bg-neutral-800 transition ${
+                          isSelected ? 'text-amber-300 font-bold' : 'text-neutral-300'
+                        }`}
+                      >
+                        <span>{opt.name}</span>
+                        {isSelected && <Check size={14} className="text-amber-400" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
             {totalCount > 0 && (
@@ -412,11 +442,14 @@ export default function App() {
             )}
           </div>
 
-          {/* 오른쪽: 고정 폭 버튼군 */}
-          <div className="flex items-center gap-2 shrink-0 flex-nowrap">
-            <label className="h-9 px-3 rounded bg-neutral-800 hover:bg-neutral-700 cursor-pointer text-xs font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0">
+          {/* 오른쪽: 고정 폭 버튼군 (모바일에서는 아이콘만, 태블릿 이상에서는 라벨 함께 표시) */}
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 flex-nowrap">
+            <label
+              title="파일 열기 (PDF, DOCX, MD, TXT)"
+              className="h-9 px-2.5 sm:px-3 rounded bg-neutral-800 hover:bg-neutral-700 cursor-pointer text-xs font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            >
               <Upload size={15} />
-              <span>File</span>
+              <span className="hidden sm:inline">파일 열기</span>
               <input
                 type="file"
                 accept=".pdf,.docx,.md,.txt"
@@ -431,26 +464,27 @@ export default function App() {
 
             <button
               onClick={() => setShowPasteModal(true)}
-              className="h-9 px-3 rounded bg-neutral-800 hover:bg-neutral-700 text-xs font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              title="텍스트 직접 입력"
+              className="h-9 px-2.5 sm:px-3 rounded bg-neutral-800 hover:bg-neutral-700 text-xs font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0"
             >
               <FileText size={15} />
-              <span>Text</span>
+              <span className="hidden sm:inline">텍스트 입력</span>
             </button>
 
             <button
               onClick={() => setIsMirrored((prev) => !prev)}
-              title="좌우 반전 (단축키: M)"
-              className={`h-9 px-3 rounded text-xs font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 transition ${
+              title="좌우 반전 거울 모드 (단축키: M)"
+              className={`h-9 px-2.5 sm:px-3 rounded text-xs font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 transition ${
                 isMirrored
                   ? 'bg-amber-500 text-neutral-950 font-bold'
                   : 'bg-neutral-800 hover:bg-neutral-700 text-neutral-200'
               }`}
             >
               <FlipHorizontal size={15} />
-              <span className="hidden sm:inline">거울 모드</span>
+              <span className="hidden md:inline">거울 모드</span>
             </button>
 
-            <div className="h-9 flex items-center bg-neutral-800 rounded px-1 shrink-0">
+            <div className="h-9 flex items-center bg-neutral-800 rounded px-0.5 sm:px-1 shrink-0">
               <button
                 onClick={() => setFontSize((f) => Math.max(20, f - 4))}
                 className="p-1.5 hover:text-amber-300"
@@ -458,7 +492,7 @@ export default function App() {
               >
                 <ZoomOut size={15} />
               </button>
-              <span className="w-9 text-center font-mono text-xs tabular-nums">{fontSize}</span>
+              <span className="w-8 sm:w-9 text-center font-mono text-xs tabular-nums">{fontSize}</span>
               <button
                 onClick={() => setFontSize((f) => Math.min(84, f + 4))}
                 className="p-1.5 hover:text-amber-300"
@@ -468,7 +502,6 @@ export default function App() {
               </button>
             </div>
 
-            {/* 고정 크기 도네이션 아이콘 버튼 */}
             <button
               onClick={() => setShowDonateModal(true)}
               title="개발자 응원하기 (후원)"
@@ -496,14 +529,14 @@ export default function App() {
           }
         }}
         style={{ transform: isMirrored ? 'scaleX(-1)' : 'none' }}
-        className="flex-1 overflow-y-auto px-8 pt-[38vh] pb-[62vh] md:px-16 transition-transform duration-200"
+        className="flex-1 overflow-y-auto px-6 sm:px-8 pt-[38vh] pb-[62vh] md:px-16 transition-transform duration-200 z-0"
       >
         {segments.length === 0 ? (
-          <div className="flex flex-col items-center justify-center gap-4 text-neutral-400 -mt-[15vh]">
-            <p className="text-lg">PDF, DOCX, MD, TXT 파일을 화면에 끌어다 놓거나</p>
+          <div className="flex flex-col items-center justify-center gap-4 text-neutral-400 -mt-[15vh] text-center">
+            <p className="text-base sm:text-lg">PDF, DOCX, MD, TXT 파일을 화면에 끌어다 놓거나</p>
             <button
               onClick={() => setShowPasteModal(true)}
-              className="px-5 py-2.5 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-neutral-100 font-medium"
+              className="px-5 py-2.5 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-neutral-100 font-medium text-sm sm:text-base"
             >
               여기를 눌러 일반 텍스트 직접 붙여넣기
             </button>
@@ -554,16 +587,15 @@ export default function App() {
       {segments.length > 0 && isManualScroll && (
         <button
           onClick={resumeAutoScroll}
-          className="fixed bottom-12 right-8 z-20 flex items-center gap-2 px-4 py-2.5 rounded-full bg-sky-600 hover:bg-sky-500 text-white font-semibold text-sm shadow-lg transition"
+          className="fixed bottom-12 right-6 sm:right-8 z-20 flex items-center gap-2 px-4 py-2.5 rounded-full bg-sky-600 hover:bg-sky-500 text-white font-semibold text-sm shadow-lg transition"
         >
           <Compass size={17} />
           <span>이전 위치로 복귀</span>
         </button>
       )}
 
-      {/* 100% 완독 달성 시 우측 하단 축하 및 후원 배너 */}
       {totalCount > 0 && readCount === totalCount && !isManualScroll && !donateDismissed && !showDonateModal && (
-        <div className="fixed bottom-12 right-8 z-20 bg-neutral-900 border border-amber-500/40 rounded-xl p-4 shadow-2xl max-w-xs flex flex-col gap-2.5">
+        <div className="fixed bottom-12 right-6 sm:right-8 z-20 bg-neutral-900 border border-amber-500/40 rounded-xl p-4 shadow-2xl max-w-xs flex flex-col gap-2.5">
           <div className="flex justify-between items-start">
             <p className="text-sm font-semibold text-amber-300">오늘 발표·강의 수고하셨습니다!</p>
             <button onClick={() => setDonateDismissed(true)} className="text-neutral-500 hover:text-neutral-300">
@@ -583,7 +615,7 @@ export default function App() {
       )}
 
       {segments.length > 0 && (
-        <footer className="h-8 bg-neutral-900/90 border-t border-neutral-800 px-6 text-xs text-neutral-400 flex items-center justify-between shrink-0 z-10">
+        <footer className="h-8 bg-neutral-900/90 border-t border-neutral-800 px-4 sm:px-6 text-xs text-neutral-400 flex items-center justify-between shrink-0 z-10">
           <div className="truncate">
             {isRecording ? (
               <>인식: <span className="text-neutral-200">{lastHeard || '대기 중...'}</span></>
@@ -597,7 +629,6 @@ export default function App() {
         </footer>
       )}
 
-      {/* 대본 직접 입력 모달 */}
       {showPasteModal && (
         <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
           <div className="bg-neutral-900 border border-neutral-700 rounded-xl w-full max-w-2xl p-6 flex flex-col gap-4">
@@ -632,7 +663,6 @@ export default function App() {
         </div>
       )}
 
-      {/* 도네이션(후원) 모달 */}
       {showDonateModal && (
         <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
           <div className="bg-neutral-900 border border-neutral-700 rounded-2xl w-full max-w-md p-6 flex flex-col items-center text-center gap-4">

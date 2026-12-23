@@ -1,0 +1,22 @@
+services:
+  backend:
+    build: ./backend
+    container_name: teleprompter-backend
+    restart: unless-stopped
+    volumes:
+      - whisper_cache:/root/.cache/huggingface
+    environment:
+      - WHISPER_MODEL=base # GPU 서버라면 medium 또는 large-v3 권장
+      - WHISPER_DEVICE=cpu # NVIDIA GPU 사용 시 cuda로 변경
+
+  frontend:
+    build: ./frontend
+    container_name: teleprompter-frontend
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    depends_on:
+      - backend
+
+volumes:
+  whisper_cache:
