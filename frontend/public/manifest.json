@@ -1,0 +1,30 @@
+{
+  "name": "FloorPrompter - AI 음성 추적 텔레프롬프터",
+  "short_name": "FloorPrompter",
+  "description": "강사의 목소리를 실시간으로 인식해 부드럽게 스크롤되는 무료 웹 프롬프터",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0a0a0a",
+  "theme_color": "#0a0a0a",
+  "lang": "ko",
+  "scope": "/",
+  "id": "floorprompter-app",
+  "categories": [
+    "books",
+    "books &amp; reference",
+    "business",
+    "developer",
+    "development",
+    "games",
+    "magazines",
+    "multimedia",
+    "navigation",
+    "news",
+    "reference",
+    "social",
+    "social networking",
+    "sports",
+    "travel",
+    "utilities"
+  ]
+}
