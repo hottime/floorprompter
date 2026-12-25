@@ -446,7 +446,7 @@ export default function App() {
           if (rect && e.clientX > rect.right - 20) engageManualScroll();
         }}
         style={{ transform: isMirrored ? 'scaleX(-1)' : 'none' }}
-        className="flex-1 overflow-y-auto px-6 sm:px-8 pt-[38vh] pb-[64vh] md:px-16 transition-transform duration-200 z-0"
+        className="flex-1 overflow-y-auto px-4 sm:px-6 md:px-10 pt-[38vh] pb-[64vh] transition-transform duration-200 z-0"
       >
         {segments.length === 0 ? (
           <div className="flex flex-col items-center justify-center gap-4 text-neutral-400 -mt-[15vh] text-center">
@@ -478,7 +478,7 @@ export default function App() {
               wordBreak: 'keep-all',
               overflowWrap: 'break-word',
             }}
-            className="max-w-5xl mx-auto whitespace-pre-wrap"
+            className="w-full max-w-[96vw] mx-auto whitespace-pre-wrap"
           >
             {segments.map((seg, idx) => {
               const isCurrent = seg.id === activeId;
