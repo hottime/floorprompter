@@ -1,0 +1,8 @@
+[{
+      "relation": ["delegate_permission/common.handle_all_urls"],
+      "target": {
+        "namespace": "android_app",
+        "package_name": "kr.timefire.app.floorpromter",
+        "sha256_cert_fingerprints": ["C7:AB:8E:AA:A7:04:BF:B3:A2:63:20:3C:60:E6:EA:FE:AF:C8:5C:9D:84:63:B4:70:30:15:15:3D:AF:C2:21:6F"]
+      }
+    }]
