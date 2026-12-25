@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
-  Mic, MicOff, Upload, FileText, ZoomIn, ZoomOut, PauseCircle, X, Compass, FlipHorizontal, Coffee, Globe, Check, Download, AlertTriangle
+  Mic, MicOff, Upload, FileText, ZoomIn, ZoomOut, PauseCircle, X, Compass, FlipHorizontal, Coffee, Globe, Check, AlertTriangle, ExternalLink
 } from 'lucide-react';
 import {
   useScriptMatcher,
@@ -10,12 +10,24 @@ import {
 } from './hooks/useScriptMatcher';
 import { parseFileClientSide, parseRawTextToSegments } from './utils/clientParser';
 
+// 구글 플레이 스토어 출시 후 실제 앱 상세 URL로 교체하세요
+const GOOGLE_PLAY_URL = 'https://google.com';
+// 안드로이드 기기에서 Google 음성 인식 엔진(Google 앱) 설치/업데이트를 유도하는 스토어 링크
+const GOOGLE_SPEECH_ENGINE_URL = 'https://google.com';
+
 const LANG_OPTIONS: { code: SupportedLang; short: string; name: string }[] = [
   { code: 'ko-KR', short: 'KO', name: '한국어' },
   { code: 'en-US', short: 'EN', name: 'English' },
   { code: 'ja-JP', short: 'JA', name: '日本語' },
   { code: 'zh-CN', short: 'ZH', name: '中文' },
 ];
+
+interface CompatibilityIssue {
+  title: string;
+  description: string;
+  actionLabel: string;
+  actionUrl: string;
+}
 
 export default function App() {
   const [segments, setSegments] = useState<ScriptSegment[]>([]);
@@ -32,11 +44,8 @@ export default function App() {
   const [rawText, setRawText] = useState<string>('');
   const [isMirrored, setIsMirrored] = useState<boolean>(false);
 
-  // 기기 호환성 및 앱 설치 유도 상태
-  const [unsupportedReason, setUnsupportedReason] = useState<string | null>(null);
-  const [deferredPrompt, setDeferredPrompt] = useState<any>(null);
-  const [showInstallBanner, setShowInstallBanner] = useState<boolean>(false);
-  const [showIosInstallGuide, setShowIosInstallGuide] = useState<boolean>(false);
+  // 정밀 기기/음성 엔진 호환성 진단 결과
+  const [compatIssue, setCompatIssue] = useState<CompatibilityIssue | null>(null);
 
   const [isManualScroll, setIsManualScroll] = useState<boolean>(false);
   const manualScrollRef = useRef<boolean>(false);
@@ -56,6 +65,7 @@ export default function App() {
   const recognitionRef = useRef<any>(null);
   const isRecordingRef = useRef<boolean>(false);
   const restartTimerRef = useRef<number | null>(null);
+  const engineWatchdogRef = useRef<number | null>(null);
 
   const matchCallbackRef = useRef(matchSpokenText);
   useEffect(() => {
@@ -67,7 +77,7 @@ export default function App() {
   const progressPercent = totalCount > 0 ? Math.round((readCount / totalCount) * 100) : 0;
   const currentLangShort = LANG_OPTIONS.find((l) => l.code === lang)?.short || 'KO';
 
-  // 1. 접속 즉시 기기/브라우저 음성 인식 호환성 자동 진단
+  // 1. 초기 환경 및 브라우저 정밀 진단 (인앱 브라우저 / API 미지원 즉시 차단)
   useEffect(() => {
     const ua = navigator.userAgent.toLowerCase();
     const isInApp = /kakaotalk|instagram|naver|line|fbav|fban|everytime/.test(ua);
@@ -75,59 +85,27 @@ export default function App() {
       (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
 
     if (isInApp) {
-      setUnsupportedReason(
-        '카카오톡·네이버 등 인앱 브라우저에서는 마이크 음성 인식이 제한됩니다. 외부 Chrome 또는 Safari 브라우저에서 실행해 주세요.'
-      );
+      setCompatIssue({
+        title: '인앱 브라우저 실행 제한',
+        description:
+          '카카오톡·네이버 등 내부 브라우저에서는 Google 음성 인식 엔진이 차단되어 작동하지 않습니다. 공식 Google Play 앱 또는 Chrome 브라우저에서 실행해 주세요.',
+        actionLabel: 'Google Play에서 공식 앱 설치',
+        actionUrl: GOOGLE_PLAY_URL,
+      });
       return;
     }
 
     if (!SpeechRecognition) {
-      setUnsupportedReason(
-        '현재 스마트폰 기종이나 브라우저 버전은 실시간 음성 인식 기능을 지원하지 않습니다. 최신 Chrome 또는 Edge 브라우저를 이용해 주세요.'
-      );
-      return;
-    }
-
-    // 아이폰/아이패드 Safari 접속 시 이미 설치된 앱(standalone)이 아니면 홈 화면 추가 안내
-    const isIos = /iphone|ipad|ipod/.test(ua);
-    const isStandalone = window.matchMedia('(display-mode: standalone)').matches || (navigator as any).standalone;
-    if (isIos && !isStandalone) {
-      setShowIosInstallGuide(true);
+      setCompatIssue({
+        title: '음성 인식 엔진 미지원 기기',
+        description:
+          '현재 기기 또는 브라우저에는 실시간 음성 인식 기능이 내장되어 있지 않습니다. 공식 앱을 설치하거나 최신 Chrome 브라우저를 사용해 주세요.',
+        actionLabel: 'Google Play에서 공식 앱 설치',
+        actionUrl: GOOGLE_PLAY_URL,
+      });
     }
   }, []);
 
-  // 2. Android / PC 원클릭 PWA 설치 프롬프트 자동 감지
-  useEffect(() => {
-    const handleBeforeInstall = (e: Event) => {
-      e.preventDefault();
-      setDeferredPrompt(e);
-      setShowInstallBanner(true);
-    };
-
-    const handleAppInstalled = () => {
-      setShowInstallBanner(false);
-      setDeferredPrompt(null);
-    };
-
-    window.addEventListener('beforeinstallprompt', handleBeforeInstall);
-    window.addEventListener('appinstalled', handleAppInstalled);
-    return () => {
-      window.removeEventListener('beforeinstallprompt', handleBeforeInstall);
-      window.removeEventListener('appinstalled', handleAppInstalled);
-    };
-  }, []);
-
-  const handleInstallApp = async () => {
-    if (!deferredPrompt) return;
-    deferredPrompt.prompt();
-    const { outcome } = await deferredPrompt.userChoice;
-    if (outcome === 'accepted') {
-      setShowInstallBanner(false);
-    }
-    setDeferredPrompt(null);
-  };
-
-  // 언어 드롭다운 바깥 영역 클릭 시 자동 닫기
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
       if (langMenuRef.current && !langMenuRef.current.contains(e.target as Node)) {
@@ -241,17 +219,26 @@ export default function App() {
       window.clearTimeout(restartTimerRef.current);
       restartTimerRef.current = null;
     }
+    if (engineWatchdogRef.current) {
+      window.clearTimeout(engineWatchdogRef.current);
+      engineWatchdogRef.current = null;
+    }
     try {
       recognitionRef.current?.stop();
     } catch {}
   }, []);
 
-  // 3. 안드로이드 모바일 끊김 방지 안전 재시작이 적용된 음성 인식 시작
+  // 2. 실제 음성 엔진 응답 감시(Watchdog)가 포함된 음성 인식 시작
+  // Pixel 6a / Android 14 등에서 API 객체는 있으나 Google 음성 서비스가 응답 없이 멈추는 증상을 3.5초 내 감지
   const startRecordingWithLang = useCallback(
     (targetLang: SupportedLang) => {
       if (restartTimerRef.current) {
         window.clearTimeout(restartTimerRef.current);
         restartTimerRef.current = null;
+      }
+      if (engineWatchdogRef.current) {
+        window.clearTimeout(engineWatchdogRef.current);
+        engineWatchdogRef.current = null;
       }
       try {
         recognitionRef.current?.stop();
@@ -261,7 +248,12 @@ export default function App() {
         (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
 
       if (!SpeechRecognition) {
-        setUnsupportedReason('현재 기기에서는 실시간 음성 인식을 지원하지 않습니다.');
+        setCompatIssue({
+          title: '음성 인식 엔진 미지원',
+          description: '현재 기기에서 Web Speech API를 사용할 수 없습니다.',
+          actionLabel: 'Google Play에서 공식 앱 설치',
+          actionUrl: GOOGLE_PLAY_URL,
+        });
         return;
       }
 
@@ -271,7 +263,32 @@ export default function App() {
       recognition.interimResults = true;
       recognition.maxAlternatives = 1;
 
+      let audioStarted = false;
+
+      // 3.5초 안에 기기의 마이크/Google 음성 엔진이 실제로 가동(onaudiostart)되지 않으면 미설치/비활성화로 판정
+      engineWatchdogRef.current = window.setTimeout(() => {
+        if (!audioStarted && isRecordingRef.current) {
+          stopRecording();
+          setCompatIssue({
+            title: 'Google 음성 인식 서비스 응답 없음',
+            description:
+              'Pixel 및 Android 14 이상 기기에서는 Google 앱(음성 인식 및 합성 엔진)이 최신 버전으로 설치 및 활성화되어 있어야 작동합니다. 필수 서비스를 먼저 설치·업데이트해 주세요.',
+            actionLabel: 'Google 음성 서비스 필수 설치',
+            actionUrl: GOOGLE_SPEECH_ENGINE_URL,
+          });
+        }
+      }, 3500);
+
+      recognition.onaudiostart = () => {
+        audioStarted = true;
+        if (engineWatchdogRef.current) {
+          window.clearTimeout(engineWatchdogRef.current);
+          engineWatchdogRef.current = null;
+        }
+      };
+
       recognition.onresult = (event: any) => {
+        audioStarted = true;
         const lastIdx = event.results.length - 1;
         const latestTranscript = event.results[lastIdx][0].transcript;
 
@@ -289,19 +306,33 @@ export default function App() {
       };
 
       recognition.onerror = (event: any) => {
-        if (event.error === 'not-allowed') {
-          alert('마이크 권한이 차단되어 있습니다. 브라우저 설정에서 마이크 권한을 허용해 주세요.');
+        if (engineWatchdogRef.current) {
+          window.clearTimeout(engineWatchdogRef.current);
+          engineWatchdogRef.current = null;
+        }
+
+        if (event.error === 'not-allowed' || event.error === 'audio-capture') {
           stopRecording();
-        } else if (event.error === 'service-not-allowed') {
-          setUnsupportedReason(
-            '이 기기의 Google 음성 인식 서비스가 비활성화되어 있거나 지원되지 않는 모델입니다. 기기 설정에서 Google 앱 음성 서비스를 활성화해 주세요.'
-          );
+          setCompatIssue({
+            title: '마이크 접근 권한 필요',
+            description:
+              '마이크 권한이 차단되어 있거나 다른 앱에서 마이크를 사용 중입니다. 기기 설정에서 마이크 권한을 허용한 뒤 다시 시도해 주세요.',
+            actionLabel: 'Google Play 공식 앱 확인',
+            actionUrl: GOOGLE_PLAY_URL,
+          });
+        } else if (event.error === 'service-not-allowed' || event.error === 'language-not-supported') {
           stopRecording();
+          setCompatIssue({
+            title: '필수 음성 엔진 미설치',
+            description:
+              '현재 기기에 선택된 언어의 Google 음성 인식 엔진이 설치되어 있지 않습니다. Google 앱 및 음성 인식 서비스를 먼저 설치해 주세요.',
+            actionLabel: '필수 음성 서비스 설치하기',
+            actionUrl: GOOGLE_SPEECH_ENGINE_URL,
+          });
         }
       };
 
       recognition.onend = () => {
-        // 안드로이드 Chrome에서 연속 인식 종료 시 200ms 안전 간격 후 재시작
         if (isRecordingRef.current) {
           restartTimerRef.current = window.setTimeout(() => {
             if (isRecordingRef.current) {
@@ -309,7 +340,7 @@ export default function App() {
                 recognition.start();
               } catch {}
             }
-          }, 200);
+          }, 250);
         }
       };
 
@@ -318,7 +349,16 @@ export default function App() {
       setIsRecording(true);
       try {
         recognition.start();
-      } catch {}
+      } catch {
+        stopRecording();
+        setCompatIssue({
+          title: '음성 엔진 실행 실패',
+          description:
+            '브라우저에서 음성 엔진을 시작할 수 없습니다. Google 음성 서비스 설치 상태를 확인해 주세요.',
+          actionLabel: '필수 음성 서비스 설치하기',
+          actionUrl: GOOGLE_SPEECH_ENGINE_URL,
+        });
+      }
     },
     [stopRecording]
   );
@@ -382,13 +422,13 @@ export default function App() {
       window.close();
     } catch {}
     document.body.innerHTML =
-      '<div style="height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;background:#0a0a0a;color:#a3a3a3;font-family:sans-serif;text-align:center;padding:24px;"><p style="font-size:18px;font-weight:bold;color:#f5f5f5;margin-bottom:8px;">FloorPrompter가 종료되었습니다</p><p style="font-size:14px;">브라우저 탭이나 앱 창을 닫아주세요.</p></div>';
+      '<div style="height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;background:#0a0a0a;color:#a3a3a3;font-family:sans-serif;text-align:center;padding:24px;"><p style="font-size:18px;font-weight:bold;color:#f5f5f5;margin-bottom:8px;">FloorPrompter가 종료되었습니다</p><p style="font-size:14px;">창을 닫아주세요.</p></div>';
   };
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement)?.tagName;
-      if (showPasteModal || showDonateModal || unsupportedReason || tag === 'TEXTAREA' || tag === 'INPUT') return;
+      if (showPasteModal || showDonateModal || compatIssue || tag === 'TEXTAREA' || tag === 'INPUT') return;
 
       if (e.code === 'Space') {
         e.preventDefault();
@@ -411,7 +451,7 @@ export default function App() {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [showPasteModal, showDonateModal, unsupportedReason, toggleRecording, segments.length, activeId, jumpToSegment, resumeAutoScroll]);
+  }, [showPasteModal, showDonateModal, compatIssue, toggleRecording, segments.length, activeId, jumpToSegment, resumeAutoScroll]);
 
   const renderStatusBadge = () => {
     if (segments.length === 0) {
@@ -635,32 +675,16 @@ export default function App() {
               모든 대본과 음성은 서버에 저장되지 않고 내 브라우저에서만 안전하게 처리됩니다.
             </p>
 
-            {/* 원클릭 앱 설치 유도 카드 (지원 기기에서만 자동 노출) */}
-            {showInstallBanner && (
-              <div className="mt-4 bg-neutral-900 border border-emerald-500/40 rounded-xl p-4 max-w-sm w-full flex items-center justify-between gap-3 text-left shadow-lg">
-                <div>
-                  <p className="text-xs font-bold text-emerald-300">전용 앱으로 바로 설치하기</p>
-                  <p className="text-[11px] text-neutral-400 mt-0.5">주소창 없이 전체 화면 프롬프터로 실행됩니다</p>
-                </div>
-                <button
-                  onClick={handleInstallApp}
-                  className="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs flex items-center gap-1.5 shrink-0"
-                >
-                  <Download size={14} />
-                  <span>설치</span>
-                </button>
-              </div>
-            )}
-
-            {/* 아이폰/아이패드 Safari 홈 화면 추가 안내 */}
-            {showIosInstallGuide && (
-              <div className="mt-4 bg-neutral-900 border border-neutral-800 rounded-xl p-3.5 max-w-sm w-full text-xs text-neutral-400 flex items-center justify-between gap-2">
-                <span>아이폰 앱 설치: 하단 공유 버튼(□↑) → <strong>홈 화면에 추가</strong></span>
-                <button onClick={() => setShowIosInstallGuide(false)} className="text-neutral-500 hover:text-white">
-                  <X size={14} />
-                </button>
-              </div>
-            )}
+            {/* 공식 Google Play 스토어 안내 버튼 (비공식 직접 설치 배너 제거) */}
+            <a
+              href={GOOGLE_PLAY_URL}
+              target="_blank"
+              rel="noreferrer"
+              className="mt-4 inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-neutral-900 hover:bg-neutral-800 border border-neutral-800 text-xs text-neutral-300 transition"
+            >
+              <span>Google Play 스토어에서 공식 앱 받기</span>
+              <ExternalLink size={13} className="text-neutral-500" />
+            </a>
           </div>
         ) : (
           <div
@@ -747,25 +771,28 @@ export default function App() {
         </footer>
       )}
 
-      {/* 미지원 스마트폰·브라우저 안내 및 안전 종료 오버레이 */}
-      {unsupportedReason && (
+      {/* 호환성 미지원 / 필수 음성 엔진 미설치 안내 및 종료 선택 모달 */}
+      {compatIssue && (
         <div className="fixed inset-0 z-50 bg-neutral-950/95 flex items-center justify-center p-6">
-          <div className="bg-neutral-900 border border-red-500/40 rounded-2xl max-w-md w-full p-6 text-center flex flex-col items-center gap-4 shadow-2xl">
-            <div className="w-12 h-12 rounded-full bg-red-500/20 text-red-400 flex items-center justify-center">
+          <div className="bg-neutral-900 border border-amber-500/40 rounded-2xl max-w-md w-full p-6 text-center flex flex-col items-center gap-4 shadow-2xl">
+            <div className="w-12 h-12 rounded-full bg-amber-500/20 text-amber-400 flex items-center justify-center">
               <AlertTriangle size={24} />
             </div>
-            <h2 className="text-lg font-bold text-neutral-100">음성 인식 미지원 환경 안내</h2>
-            <p className="text-sm text-neutral-300 leading-relaxed">{unsupportedReason}</p>
-            <div className="flex gap-2.5 w-full mt-2">
+            <h2 className="text-lg font-bold text-neutral-100">{compatIssue.title}</h2>
+            <p className="text-sm text-neutral-300 leading-relaxed">{compatIssue.description}</p>
+            <div className="flex flex-col gap-2.5 w-full mt-2">
               <a
-                href={`intent://${window.location.host}${window.location.pathname}#Intent;scheme=https;package=com.android.chrome;end`}
-                className="flex-1 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-sm flex items-center justify-center"
+                href={compatIssue.actionUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="w-full py-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-sm flex items-center justify-center gap-1.5 transition"
               >
-                Chrome으로 열기
+                <span>{compatIssue.actionLabel}</span>
+                <ExternalLink size={15} />
               </a>
               <button
                 onClick={handleExitApp}
-                className="flex-1 py-2.5 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-neutral-200 font-semibold text-sm"
+                className="w-full py-2.5 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-neutral-300 font-medium text-sm transition"
               >
                 앱 종료
               </button>
