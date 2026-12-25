@@ -31,7 +31,7 @@ export default function App() {
   const [segments, setSegments] = useState<ScriptSegment[]>([]);
   const [lang, setLang] = useState<SupportedLang>('ko-KR');
   const [showLangMenu, setShowLangMenu] = useState<boolean>(false);
-  const [fontSize, setFontSize] = useState<number>(38);
+  const [fontSize, setFontSize] = useState<number>(30);
   const [isDragging, setIsDragging] = useState<boolean>(false);
   const [showPasteModal, setShowPasteModal] = useState<boolean>(false);
   const [showDonateModal, setShowDonateModal] = useState<boolean>(false);
@@ -398,14 +398,23 @@ export default function App() {
             </button>
 
             <div className="h-9 flex items-center bg-neutral-800 rounded px-0.5 sm:px-1 shrink-0">
-              <button onClick={() => setFontSize((f) => Math.max(20, f - 4))} className="p-1.5 hover:text-amber-300">
+              <button
+                onClick={() => setFontSize((f) => Math.max(20, f - 2))}
+                className="p-1.5 hover:text-amber-300"
+                title="글자 작게 (최소 10)"
+              >
                 <ZoomOut size={15} />
               </button>
               <span className="w-8 sm:w-9 text-center font-mono text-xs tabular-nums">{fontSize}</span>
-              <button onClick={() => setFontSize((f) => Math.min(84, f + 4))} className="p-1.5 hover:text-amber-300">
+              <button
+                onClick={() => setFontSize((f) => Math.min(90, f + 2))}
+                className="p-1.5 hover:text-amber-300"
+                title="글자 크게 (최대 90)"
+              >
                 <ZoomIn size={15} />
               </button>
             </div>
+
 
             <button
               onClick={() => setShowDonateModal(true)}

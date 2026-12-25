@@ -37,6 +37,17 @@ export function detectScriptLanguage(segments: { text: string }[]): SupportedLan
   return 'ko-KR';
 }
 
+function stripUnspokenParentheticals(text: string): string {
+  const stripped = text
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/（[^）]*）/g, ' ')
+    .replace(/\[[^\]]*\]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  return stripped.length >= 2 ? stripped : text;
+}
+
 const extractCjkSyllables = (str: string) =>
   str.replace(/[^가-힣\u3040-\u30ff\u4e00-\u9fff0-9]/g, '').toLowerCase();
 
@@ -73,6 +84,13 @@ function englishWordToChoseong(enWord: string): string {
   if (w.startsWith('present')) return 'prjts';
   if (w.startsWith('hello')) return 'hr';
   if (w.startsWith('today')) return 'td';
+  if (w.startsWith('hurt')) return 'ht';
+  if (w.startsWith('frequent')) return 'prkt';
+  if (w.startsWith('bring')) return 'br';
+  if (w.startsWith('pain')) return 'pn';
+  if (w.startsWith('forward')) return 'pwd';
+  if (w.startsWith('build')) return 'brd';
+  if (w.startsWith('run')) return 'rn';
 
   return w
     .replace(/tion|sion/g, 's')
@@ -90,18 +108,33 @@ function englishWordToChoseong(enWord: string): string {
     .slice(0, 3);
 }
 
-function computeLcsWithSpan<T>(a: T[], b: T[]): { length: number; firstIdx: number; lastIdx: number } {
+/**
+ * 순서 일치(LCS) + 연속 일치 길이(maxRun) + 구간 밀도 동시 계산
+ * - 띄엄띄엄 우연히 맞는 것보다, 말한 순서대로 연속해서 딱딱 맞아떨어지는 경우(maxRun)에 압도적 고득점 부여
+ */
+function computeSequenceMetrics<T>(a: T[], b: T[]): {
+  lcs: number;
+  maxRun: number;
+  firstIdx: number;
+  lastIdx: number;
+} {
   const m = a.length;
   const n = b.length;
-  if (m === 0 || n === 0) return { length: 0, firstIdx: -1, lastIdx: -1 };
+  if (m === 0 || n === 0) return { lcs: 0, maxRun: 0, firstIdx: -1, lastIdx: -1 };
 
   const dp: number[][] = Array.from({ length: m + 1 }, () => Array(n + 1).fill(0));
+  const runDp: number[][] = Array.from({ length: m + 1 }, () => Array(n + 1).fill(0));
+  let maxRun = 0;
+
   for (let i = 1; i <= m; i++) {
     for (let j = 1; j <= n; j++) {
       if (a[i - 1] === b[j - 1]) {
         dp[i][j] = dp[i - 1][j - 1] + 1;
+        runDp[i][j] = runDp[i - 1][j - 1] + 1;
+        if (runDp[i][j] > maxRun) maxRun = runDp[i][j];
       } else {
         dp[i][j] = Math.max(dp[i - 1][j], dp[i][j - 1]);
+        runDp[i][j] = 0;
       }
     }
   }
@@ -124,13 +157,14 @@ function computeLcsWithSpan<T>(a: T[], b: T[]): { length: number; firstIdx: numb
     }
   }
 
-  return { length: dp[m][n], firstIdx, lastIdx };
+  return { lcs: dp[m][n], maxRun, firstIdx, lastIdx };
 }
 
 interface MatchRatioResult {
-  ratio: number;
-  progress: number;
-  reachedEnd: boolean;
+  ratio: number;          // 기본 일치율 (0.0 ~ 1.0)
+  sequenceScore: number;  // 연속 순서 일치 가중 점수 (연속성이 높을수록 1.0 이상으로 상승하여 우선순위 확보)
+  progress: number;       // 문장 내 진행률
+  reachedEnd: boolean;    // 문장 끝부분 도달 여부
 }
 
 function evaluateCjkMatch(fifoSlice: string, targetText: string): MatchRatioResult {
@@ -138,40 +172,46 @@ function evaluateCjkMatch(fifoSlice: string, targetText: string): MatchRatioResu
   const tCjk = extractCjkSyllables(targetText);
 
   if (sCjk.length < 3 || tCjk.length < 2) {
-    return { ratio: 0, progress: 0, reachedEnd: false };
+    return { ratio: 0, sequenceScore: 0, progress: 0, reachedEnd: false };
   }
 
-  // "~습니다/~입니다" 같은 공통 종결어미만으로 오작동하지 않도록 끝 5음절(실질 어간 포함) 기준 체크
   const tailKey = tCjk.slice(-Math.min(5, tCjk.length));
   const reachedEnd = tailKey.length >= 3 && sCjk.includes(tailKey);
 
+  // 연속 부분 문자열 직접 일치: 100% 순서 일치가 확인된 경우 최고 우선순위 점수 부여
   const directInTarget = tCjk.indexOf(sCjk);
   if (directInTarget !== -1) {
     const prog = Math.min(1, (directInTarget + sCjk.length) / tCjk.length);
     return {
       ratio: 1.0,
+      sequenceScore: 1.25 + sCjk.length * 0.02,
       progress: prog,
       reachedEnd: reachedEnd || prog >= 0.90,
     };
   }
   if (sCjk.includes(tCjk) && tCjk.length >= 3) {
-    return { ratio: 1.0, progress: 1.0, reachedEnd: true };
+    return { ratio: 1.0, sequenceScore: 1.3, progress: 1.0, reachedEnd: true };
   }
 
   const sArr = sCjk.split('');
   const tArr = tCjk.split('');
-  const { length: lcs, firstIdx, lastIdx } = computeLcsWithSpan(sArr, tArr);
+  const { lcs, maxRun, firstIdx, lastIdx } = computeSequenceMetrics(sArr, tArr);
 
-  if (lcs < 3) return { ratio: 0, progress: 0, reachedEnd: false };
+  if (lcs < 3) return { ratio: 0, sequenceScore: 0, progress: 0, reachedEnd: false };
 
   const span = lastIdx !== -1 && firstIdx !== -1 ? lastIdx - firstIdx + 1 : tArr.length;
   const rawRatio = lcs / Math.min(sArr.length, tArr.length);
   const density = lcs / Math.max(span, 1);
-  const ratio = rawRatio * 0.7 + density * 0.3;
+  // 연속 순서 일치 비율(maxRun / sArr.length)을 핵심 지표로 반영
+  const continuity = maxRun / Math.max(sArr.length, 1);
+
+  const ratio = rawRatio * 0.5 + continuity * 0.3 + density * 0.2;
+  const sequenceScore = ratio + continuity * 0.35;
   const progress = lastIdx !== -1 ? Math.min(1, (lastIdx + 1) / tArr.length) : Math.min(1, lcs / tArr.length);
 
   return {
     ratio,
+    sequenceScore,
     progress,
     reachedEnd: reachedEnd || (ratio >= 0.80 && progress >= 0.90),
   };
@@ -179,38 +219,42 @@ function evaluateCjkMatch(fifoSlice: string, targetText: string): MatchRatioResu
 
 function evaluateEnglishHybridMatch(fifoSlice: string, targetText: string): MatchRatioResult {
   const tWords = tokenizeEnglish(targetText);
-  if (tWords.length === 0) return { ratio: 0, progress: 0, reachedEnd: false };
+  if (tWords.length === 0) return { ratio: 0, sequenceScore: 0, progress: 0, reachedEnd: false };
 
   let bestRatio = 0;
+  let bestSeqScore = 0;
   let bestProgress = 0;
   let reachedEnd = false;
 
-  // A. 영문 단어 직접 LCS 비교
+  // A. 영문 단어 직접 순서 일치 비교
   const sEnWords = tokenizeEnglish(fifoSlice);
   if (sEnWords.length >= 2) {
-    // 마지막 2단어가 순서대로 일치할 때만 문장 끝 도달 인정
     if (tWords.length >= 2) {
       const lastTwo = tWords.slice(-2).join(' ');
       if (sEnWords.join(' ').includes(lastTwo)) reachedEnd = true;
     }
 
-    const { length: lcsWords, firstIdx, lastIdx } = computeLcsWithSpan(sEnWords, tWords);
+    const { lcs: lcsWords, maxRun, firstIdx, lastIdx } = computeSequenceMetrics(sEnWords, tWords);
     if (lcsWords >= 2) {
       const span = lastIdx !== -1 && firstIdx !== -1 ? lastIdx - firstIdx + 1 : tWords.length;
       const rawRatio = lcsWords / Math.min(sEnWords.length, tWords.length);
       const density = lcsWords / Math.max(span, 1);
-      const wordRatio = rawRatio * 0.7 + density * 0.3;
+      const continuity = maxRun / Math.max(sEnWords.length, 1);
+
+      const wordRatio = rawRatio * 0.5 + continuity * 0.3 + density * 0.2;
+      const seqScore = wordRatio + continuity * 0.35;
       const progress = lastIdx !== -1 ? Math.min(1, (lastIdx + 1) / tWords.length) : Math.min(1, lcsWords / tWords.length);
 
-      if (wordRatio > bestRatio) {
+      if (seqScore > bestSeqScore) {
         bestRatio = wordRatio;
+        bestSeqScore = seqScore;
         bestProgress = progress;
       }
       if (wordRatio >= 0.80 && progress >= 0.90) reachedEnd = true;
     }
   }
 
-  // B. 한글 발음 초성 시퀀스 LCS 비교
+  // B. 한글 발음 초성 시퀀스 비교: 최소 6자음 이상 연속/순서 일치 시에만 허용
   const sCjk = extractCjkSyllables(fifoSlice);
   const spokenChoArr = getKoreanChoseongSequence(sCjk).split('');
   const targetChoStr = tWords
@@ -219,30 +263,34 @@ function evaluateEnglishHybridMatch(fifoSlice: string, targetText: string): Matc
     .join('');
   const targetChoArr = targetChoStr.split('');
 
-  if (spokenChoArr.length >= 5 && targetChoArr.length >= 4) {
-    // 마지막 초성 4개가 정확히 포함되어야 문장 끝 도달 인정 (우연한 2~3자음 튐 차단)
-    const tailCho = targetChoStr.slice(-Math.min(4, targetChoStr.length));
-    if (tailCho.length >= 4 && spokenChoArr.join('').slice(-7).includes(tailCho)) {
+  if (spokenChoArr.length >= 6 && targetChoArr.length >= 6) {
+    const tailCho = targetChoStr.slice(-Math.min(5, targetChoStr.length));
+    if (tailCho.length >= 5 && spokenChoArr.join('').slice(-8).includes(tailCho)) {
       reachedEnd = true;
     }
 
-    const { length: lcsCho, firstIdx, lastIdx } = computeLcsWithSpan(spokenChoArr, targetChoArr);
-    if (lcsCho >= 4) {
+    const { lcs: lcsCho, maxRun, firstIdx, lastIdx } = computeSequenceMetrics(spokenChoArr, targetChoArr);
+    // 영어 초성 매칭은 최소 6자음 이상 일치할 때만 허용
+    if (lcsCho >= 6) {
       const span = lastIdx !== -1 && firstIdx !== -1 ? lastIdx - firstIdx + 1 : targetChoArr.length;
       const rawRatio = lcsCho / Math.min(spokenChoArr.length, targetChoArr.length);
       const density = lcsCho / Math.max(span, 1);
-      const choRatio = rawRatio * 0.65 + density * 0.35;
+      const continuity = maxRun / Math.max(spokenChoArr.length, 1);
+
+      const choRatio = rawRatio * 0.5 + continuity * 0.25 + density * 0.25;
+      const seqScore = choRatio + continuity * 0.2;
       const progress = lastIdx !== -1 ? Math.min(1, (lastIdx + 1) / targetChoArr.length) : Math.min(1, lcsCho / targetChoArr.length);
 
-      if (choRatio > bestRatio) {
+      if (seqScore > bestSeqScore) {
         bestRatio = choRatio;
+        bestSeqScore = seqScore;
         bestProgress = progress;
       }
       if (choRatio >= 0.80 && progress >= 0.90) reachedEnd = true;
     }
   }
 
-  return { ratio: bestRatio, progress: bestProgress, reachedEnd };
+  return { ratio: bestRatio, sequenceScore: bestSeqScore, progress: bestProgress, reachedEnd };
 }
 
 export function useScriptMatcher(segments: ScriptSegment[], _lang: SupportedLang) {
@@ -266,32 +314,34 @@ export function useScriptMatcher(segments: ScriptSegment[], _lang: SupportedLang
         visibleEnd ?? Math.min(activeId + 6, segments.length - 1)
       );
 
-      const evaluateSegment = (segText: string): MatchRatioResult => {
-        const koSyllables = extractCjkSyllables(segText);
-        const enWords = tokenizeEnglish(segText);
+      const evaluateSegment = (rawSegText: string): MatchRatioResult => {
+        const spokenTarget = stripUnspokenParentheticals(rawSegText);
+
+        const koSyllables = extractCjkSyllables(spokenTarget);
+        const enWords = tokenizeEnglish(spokenTarget);
 
         const hasKo = koSyllables.length > 0;
         const hasEn = enWords.length > 0;
 
         if (hasKo && !hasEn) {
-          return evaluateCjkMatch(fifoSliceText, segText);
+          return evaluateCjkMatch(fifoSliceText, spokenTarget);
         }
         if (!hasKo && hasEn) {
-          return evaluateEnglishHybridMatch(fifoSliceText, segText);
+          return evaluateEnglishHybridMatch(fifoSliceText, spokenTarget);
         }
 
-        const cjkRes = evaluateCjkMatch(fifoSliceText, segText);
-        const enRes = evaluateEnglishHybridMatch(fifoSliceText, segText);
+        const cjkRes = evaluateCjkMatch(fifoSliceText, spokenTarget);
+        const enRes = evaluateEnglishHybridMatch(fifoSliceText, spokenTarget);
 
-        const endsWithEnglish = /[a-zA-Z]{2,}[^가-힣a-zA-Z]*$/.test(segText);
+        const endsWithEnglish = /[a-zA-Z]{2,}[^가-힣a-zA-Z]*$/.test(spokenTarget);
         const reachedEnd = endsWithEnglish ? enRes.reachedEnd : cjkRes.reachedEnd;
 
-        const ratio = Math.max(cjkRes.ratio, enRes.ratio);
+        const best = cjkRes.sequenceScore >= enRes.sequenceScore ? cjkRes : enRes;
         const progress = endsWithEnglish
           ? Math.max(cjkRes.progress * 0.4, enRes.progress)
           : Math.max(enRes.progress * 0.4, cjkRes.progress);
 
-        return { ratio, progress, reachedEnd };
+        return { ratio: best.ratio, sequenceScore: best.sequenceScore, progress, reachedEnd };
       };
 
       // 1. 현재 문장(activeId) 평가
@@ -300,21 +350,56 @@ export function useScriptMatcher(segments: ScriptSegment[], _lang: SupportedLang
         setSubProgress((prev) => Math.max(prev, currentRes.progress));
       }
 
-      // 2. 화면 내 다른 문장(건너뛰기 또는 다음 문장) 80% 이상 일치 시 이동
-      const searchStart = isManualMode ? safeVisStart : activeId + 1;
+      // 2. 자동 추적 모드일 때: 연속 단어/음절 순서 일치 및 가까운 거리 우선순위 엄격 적용
+      if (!isManualMode) {
+        // 2-A. 현재 문장 끝부분까지 다 읽었으면 바로 다음 1줄(activeId + 1)로 전진
+        if (currentRes.reachedEnd && currentRes.ratio >= 0.78 && activeId + 1 < segments.length) {
+          setActiveId(activeId + 1);
+          setSubProgress(0);
+          setStatus('listening');
+          return;
+        }
+
+        // 2-B. 바로 다음 줄(activeId + 1)에서 단어 순서가 80% 이상 일치하면 바로 전진
+        if (activeId + 1 <= safeVisEnd) {
+          const nextRes = evaluateSegment(segments[activeId + 1].text);
+          if (nextRes.ratio >= 0.80 && nextRes.sequenceScore >= currentRes.sequenceScore) {
+            setActiveId(activeId + 1);
+            setSubProgress(nextRes.progress);
+            setStatus('listening');
+            return;
+          }
+        }
+
+        // 2-C. 현재 문장(activeId)에서 단어 순서가 일치하며 읽히고 있다면(ratio >= 0.45)
+        // 뒤쪽 문장으로의 건너뛰기 탐색을 완전히 잠가서 멀리 튀는 현상을 원천 차단
+        if (currentRes.ratio >= 0.45) {
+          setStatus('listening');
+          return;
+        }
+      }
+
+      // 3. 건너뛰기 탐색: 현재 문장이 맞지 않거나 수동 스크롤일 때만 화면 내 후보 탐색
+      // 가까운 문장일수록 우선순위를 높이고, 80% 이상 + 연속 순서 일치 점수가 가장 높은 문장 선택
+      const searchStart = isManualMode ? safeVisStart : activeId + 2;
       const searchEnd = safeVisEnd;
 
       let bestId = -1;
-      let bestRatio = 0;
+      let bestWeightedScore = 0;
       let bestProgress = 0;
 
       for (let i = searchStart; i <= searchEnd; i++) {
         if (i === activeId) continue;
         const res = evaluateSegment(segments[i].text);
-        if (res.ratio >= 0.80 && res.ratio > bestRatio) {
-          bestRatio = res.ratio;
-          bestId = i;
-          bestProgress = res.progress;
+        if (res.ratio >= 0.80) {
+          // 거리가 멀어질수록 미세 감쇠를 적용해 가까운 순서 일치 문장이 항상 우선 선택되도록 보장
+          const distancePenalty = Math.max(0, i - activeId) * 0.02;
+          const weightedScore = res.sequenceScore - distancePenalty;
+          if (weightedScore > bestWeightedScore) {
+            bestWeightedScore = weightedScore;
+            bestId = i;
+            bestProgress = res.progress;
+          }
         }
       }
 
@@ -324,16 +409,6 @@ export function useScriptMatcher(segments: ScriptSegment[], _lang: SupportedLang
         setStatus('listening');
         if (isManualMode) onRelocated?.();
         return;
-      }
-
-      // 3. 현재 문장 끝부분 도달 + 78% 이상 일치 시에만 다음 1줄로 전진 (여기저기 연쇄 튐 차단)
-      if (!isManualMode && currentRes.reachedEnd && currentRes.ratio >= 0.78) {
-        if (activeId + 1 < segments.length) {
-          setActiveId(activeId + 1);
-          setSubProgress(0);
-          setStatus('listening');
-          return;
-        }
       }
 
       if (currentRes.ratio >= 0.40) {
