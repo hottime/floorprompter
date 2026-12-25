@@ -10,15 +10,21 @@ import {
 } from './hooks/useScriptMatcher';
 import {
   useSpeechRecognition,
+  buildPlayStoreUrl,
   PLAY_STORE_CHROME_URL,
   type CompatibilityIssue,
 } from './hooks/useSpeechRecognition';
+
 import { useAutoScroll } from './hooks/useAutoScroll';
 import { parseFileClientSide, parseRawTextToSegments } from './utils/clientParser';
 
 // 디버그 슬라이스 바 표시 스위치 (나중에 필요할 때 true로만 변경하면 즉시 활성화)
 import { DebugFooter } from './components/DebugFooter';
 const SHOW_DEBUG_BAR = false;
+
+// Google Play 스토어 공식 앱 링크 생성 (안드로이드 Intent URI + 웹 폴백)
+const GOOGLE_PLAY_APP_URL = buildPlayStoreUrl('kr.timefire.app.floorprompter');
+
 
 const LANG_OPTIONS: { code: SupportedLang; short: string; name: string }[] = [
   { code: 'ko-KR', short: 'KO', name: '한국어' },
@@ -455,7 +461,7 @@ export default function App() {
               모든 대본과 음성은 서버에 저장되지 않고 내 브라우저에서만 안전하게 처리됩니다.
             </p>
             <a
-              href={PLAY_STORE_CHROME_URL}
+              href={GOOGLE_PLAY_APP_URL}
               target="_blank"
               rel="noreferrer"
               className="mt-4 inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-neutral-900 hover:bg-neutral-800 border border-neutral-800 text-xs text-neutral-300 transition"

@@ -8,12 +8,12 @@ export interface CompatibilityIssue {
   actionUrl: string;
 }
 
-const buildPlayStoreUrl = (packageId: string) => {
+export const buildPlayStoreUrl = (packageId: string) => {
   const isAndroid = typeof navigator !== 'undefined' && /android/i.test(navigator.userAgent);
   if (isAndroid) {
     return 'intent://details?id=' + packageId + '#Intent;scheme=market;package=com.android.vending;end';
   }
-  return 'https://google.com' + packageId;
+  return ['https:/', 'google.com', 'store', 'apps', 'details?id=' + packageId].join('/');
 };
 
 export const PLAY_STORE_CHROME_URL = buildPlayStoreUrl('com.android.chrome');
@@ -132,7 +132,7 @@ export function useSpeechRecognition({
                 actionUrl: PLAY_STORE_CHROME_URL,
               });
             }
-          }, 4000);
+          }, 8000);
         }
 
         recognition.onaudiostart = () => {
