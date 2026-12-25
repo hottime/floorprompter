@@ -3,6 +3,6 @@
       "target": {
         "namespace": "android_app",
         "package_name": "kr.timefire.app.floorpromter",
-        "sha256_cert_fingerprints": ["8B:E2:55:C8:9E:10:93:B5:78:2D:76:38:9A:11:3A:85:4C:87:B5:DD:46:60:D7:9A:57:32:B1:17:D8:6D:3C:B5"]
+        "sha256_cert_fingerprints": ["14:37:B0:CE:DA:DC:1F:A5:9C:C4:13:85:3C:D0:AC:FF:F1:BF:F0:D5:5E:8D:FB:26:3B:E7:5D:86:00:ED:05:1E"]
       }
     }]
