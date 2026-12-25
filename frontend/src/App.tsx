@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
-  Mic, MicOff, Upload, FileText, ZoomIn, ZoomOut, PauseCircle, X, Compass, FlipHorizontal, Coffee, Globe, Check
+  Mic, MicOff, Upload, FileText, ZoomIn, ZoomOut, PauseCircle, X, Compass, FlipHorizontal, Coffee, Globe, Check, Download, AlertTriangle
 } from 'lucide-react';
 import {
   useScriptMatcher,
@@ -32,6 +32,12 @@ export default function App() {
   const [rawText, setRawText] = useState<string>('');
   const [isMirrored, setIsMirrored] = useState<boolean>(false);
 
+  // 기기 호환성 및 앱 설치 유도 상태
+  const [unsupportedReason, setUnsupportedReason] = useState<string | null>(null);
+  const [deferredPrompt, setDeferredPrompt] = useState<any>(null);
+  const [showInstallBanner, setShowInstallBanner] = useState<boolean>(false);
+  const [showIosInstallGuide, setShowIosInstallGuide] = useState<boolean>(false);
+
   const [isManualScroll, setIsManualScroll] = useState<boolean>(false);
   const manualScrollRef = useRef<boolean>(false);
 
@@ -49,6 +55,7 @@ export default function App() {
 
   const recognitionRef = useRef<any>(null);
   const isRecordingRef = useRef<boolean>(false);
+  const restartTimerRef = useRef<number | null>(null);
 
   const matchCallbackRef = useRef(matchSpokenText);
   useEffect(() => {
@@ -59,6 +66,66 @@ export default function App() {
   const readCount = totalCount > 0 ? activeId + 1 : 0;
   const progressPercent = totalCount > 0 ? Math.round((readCount / totalCount) * 100) : 0;
   const currentLangShort = LANG_OPTIONS.find((l) => l.code === lang)?.short || 'KO';
+
+  // 1. 접속 즉시 기기/브라우저 음성 인식 호환성 자동 진단
+  useEffect(() => {
+    const ua = navigator.userAgent.toLowerCase();
+    const isInApp = /kakaotalk|instagram|naver|line|fbav|fban|everytime/.test(ua);
+    const SpeechRecognition =
+      (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+
+    if (isInApp) {
+      setUnsupportedReason(
+        '카카오톡·네이버 등 인앱 브라우저에서는 마이크 음성 인식이 제한됩니다. 외부 Chrome 또는 Safari 브라우저에서 실행해 주세요.'
+      );
+      return;
+    }
+
+    if (!SpeechRecognition) {
+      setUnsupportedReason(
+        '현재 스마트폰 기종이나 브라우저 버전은 실시간 음성 인식 기능을 지원하지 않습니다. 최신 Chrome 또는 Edge 브라우저를 이용해 주세요.'
+      );
+      return;
+    }
+
+    // 아이폰/아이패드 Safari 접속 시 이미 설치된 앱(standalone)이 아니면 홈 화면 추가 안내
+    const isIos = /iphone|ipad|ipod/.test(ua);
+    const isStandalone = window.matchMedia('(display-mode: standalone)').matches || (navigator as any).standalone;
+    if (isIos && !isStandalone) {
+      setShowIosInstallGuide(true);
+    }
+  }, []);
+
+  // 2. Android / PC 원클릭 PWA 설치 프롬프트 자동 감지
+  useEffect(() => {
+    const handleBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setDeferredPrompt(e);
+      setShowInstallBanner(true);
+    };
+
+    const handleAppInstalled = () => {
+      setShowInstallBanner(false);
+      setDeferredPrompt(null);
+    };
+
+    window.addEventListener('beforeinstallprompt', handleBeforeInstall);
+    window.addEventListener('appinstalled', handleAppInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', handleBeforeInstall);
+      window.removeEventListener('appinstalled', handleAppInstalled);
+    };
+  }, []);
+
+  const handleInstallApp = async () => {
+    if (!deferredPrompt) return;
+    deferredPrompt.prompt();
+    const { outcome } = await deferredPrompt.userChoice;
+    if (outcome === 'accepted') {
+      setShowInstallBanner(false);
+    }
+    setDeferredPrompt(null);
+  };
 
   // 언어 드롭다운 바깥 영역 클릭 시 자동 닫기
   useEffect(() => {
@@ -170,13 +237,22 @@ export default function App() {
   const stopRecording = useCallback(() => {
     isRecordingRef.current = false;
     setIsRecording(false);
+    if (restartTimerRef.current) {
+      window.clearTimeout(restartTimerRef.current);
+      restartTimerRef.current = null;
+    }
     try {
       recognitionRef.current?.stop();
     } catch {}
   }, []);
 
+  // 3. 안드로이드 모바일 끊김 방지 안전 재시작이 적용된 음성 인식 시작
   const startRecordingWithLang = useCallback(
     (targetLang: SupportedLang) => {
+      if (restartTimerRef.current) {
+        window.clearTimeout(restartTimerRef.current);
+        restartTimerRef.current = null;
+      }
       try {
         recognitionRef.current?.stop();
       } catch {}
@@ -185,7 +261,7 @@ export default function App() {
         (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
 
       if (!SpeechRecognition) {
-        alert('이 브라우저는 실시간 음성 인식을 지원하지 않습니다. Chrome 또는 Edge 브라우저를 이용해 주세요.');
+        setUnsupportedReason('현재 기기에서는 실시간 음성 인식을 지원하지 않습니다.');
         return;
       }
 
@@ -214,16 +290,26 @@ export default function App() {
 
       recognition.onerror = (event: any) => {
         if (event.error === 'not-allowed') {
-          alert('마이크 권한이 차단되어 있습니다. 주소창 왼쪽 자물쇠 아이콘에서 마이크를 허용해 주세요.');
+          alert('마이크 권한이 차단되어 있습니다. 브라우저 설정에서 마이크 권한을 허용해 주세요.');
+          stopRecording();
+        } else if (event.error === 'service-not-allowed') {
+          setUnsupportedReason(
+            '이 기기의 Google 음성 인식 서비스가 비활성화되어 있거나 지원되지 않는 모델입니다. 기기 설정에서 Google 앱 음성 서비스를 활성화해 주세요.'
+          );
           stopRecording();
         }
       };
 
       recognition.onend = () => {
+        // 안드로이드 Chrome에서 연속 인식 종료 시 200ms 안전 간격 후 재시작
         if (isRecordingRef.current) {
-          try {
-            recognition.start();
-          } catch {}
+          restartTimerRef.current = window.setTimeout(() => {
+            if (isRecordingRef.current) {
+              try {
+                recognition.start();
+              } catch {}
+            }
+          }, 200);
         }
       };
 
@@ -290,10 +376,19 @@ export default function App() {
     }
   };
 
+  const handleExitApp = () => {
+    stopRecording();
+    try {
+      window.close();
+    } catch {}
+    document.body.innerHTML =
+      '<div style="height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;background:#0a0a0a;color:#a3a3a3;font-family:sans-serif;text-align:center;padding:24px;"><p style="font-size:18px;font-weight:bold;color:#f5f5f5;margin-bottom:8px;">FloorPrompter가 종료되었습니다</p><p style="font-size:14px;">브라우저 탭이나 앱 창을 닫아주세요.</p></div>';
+  };
+
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement)?.tagName;
-      if (showPasteModal || showDonateModal || tag === 'TEXTAREA' || tag === 'INPUT') return;
+      if (showPasteModal || showDonateModal || unsupportedReason || tag === 'TEXTAREA' || tag === 'INPUT') return;
 
       if (e.code === 'Space') {
         e.preventDefault();
@@ -316,7 +411,7 @@ export default function App() {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [showPasteModal, showDonateModal, toggleRecording, segments.length, activeId, jumpToSegment, resumeAutoScroll]);
+  }, [showPasteModal, showDonateModal, unsupportedReason, toggleRecording, segments.length, activeId, jumpToSegment, resumeAutoScroll]);
 
   const renderStatusBadge = () => {
     if (segments.length === 0) {
@@ -395,14 +490,12 @@ export default function App() {
         </div>
       )}
 
-      {/* 상단 고정 1줄 컨트롤 바 (overflow-visible로 드롭다운이 프롬프터 창 위로 오버랩됨) */}
+      {/* 상단 고정 1줄 컨트롤 바 */}
       <header className="h-14 bg-neutral-900 border-b border-neutral-800 px-3 sm:px-4 flex flex-col justify-between shrink-0 z-30 relative">
         <div className="flex-1 flex items-center justify-between gap-1.5 flex-nowrap">
-          {/* 왼쪽: 상태 아이콘 + 컴팩트 지구본 언어 드롭다운 + 진행률 */}
           <div className="flex items-center gap-2 shrink-0">
             {renderStatusBadge()}
 
-            {/* 지구본 드롭다운 버튼 (작은 스마트폰에서도 짤리지 않는 컴팩트 크기) */}
             <div ref={langMenuRef} className="relative">
               <button
                 onClick={() => setShowLangMenu((prev) => !prev)}
@@ -413,7 +506,6 @@ export default function App() {
                 <span>{currentLangShort}</span>
               </button>
 
-              {/* 메인 프롬프트 창 위에 오버랩(z-30)되는 세로 언어 선택 메뉴 */}
               {showLangMenu && (
                 <div className="absolute left-0 top-11 z-30 w-32 bg-neutral-900 border border-neutral-700 rounded-xl shadow-2xl py-1.5 flex flex-col">
                   {LANG_OPTIONS.map((opt) => {
@@ -442,7 +534,6 @@ export default function App() {
             )}
           </div>
 
-          {/* 오른쪽: 고정 폭 버튼군 (모바일에서는 아이콘만, 태블릿 이상에서는 라벨 함께 표시) */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 flex-nowrap">
             <label
               title="파일 열기 (PDF, DOCX, MD, TXT)"
@@ -540,9 +631,36 @@ export default function App() {
             >
               여기를 눌러 일반 텍스트 직접 붙여넣기
             </button>
-            <p className="text-xs text-neutral-500 mt-4">
+            <p className="text-xs text-neutral-500 mt-2">
               모든 대본과 음성은 서버에 저장되지 않고 내 브라우저에서만 안전하게 처리됩니다.
             </p>
+
+            {/* 원클릭 앱 설치 유도 카드 (지원 기기에서만 자동 노출) */}
+            {showInstallBanner && (
+              <div className="mt-4 bg-neutral-900 border border-emerald-500/40 rounded-xl p-4 max-w-sm w-full flex items-center justify-between gap-3 text-left shadow-lg">
+                <div>
+                  <p className="text-xs font-bold text-emerald-300">전용 앱으로 바로 설치하기</p>
+                  <p className="text-[11px] text-neutral-400 mt-0.5">주소창 없이 전체 화면 프롬프터로 실행됩니다</p>
+                </div>
+                <button
+                  onClick={handleInstallApp}
+                  className="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs flex items-center gap-1.5 shrink-0"
+                >
+                  <Download size={14} />
+                  <span>설치</span>
+                </button>
+              </div>
+            )}
+
+            {/* 아이폰/아이패드 Safari 홈 화면 추가 안내 */}
+            {showIosInstallGuide && (
+              <div className="mt-4 bg-neutral-900 border border-neutral-800 rounded-xl p-3.5 max-w-sm w-full text-xs text-neutral-400 flex items-center justify-between gap-2">
+                <span>아이폰 앱 설치: 하단 공유 버튼(□↑) → <strong>홈 화면에 추가</strong></span>
+                <button onClick={() => setShowIosInstallGuide(false)} className="text-neutral-500 hover:text-white">
+                  <X size={14} />
+                </button>
+              </div>
+            )}
           </div>
         ) : (
           <div
@@ -629,6 +747,34 @@ export default function App() {
         </footer>
       )}
 
+      {/* 미지원 스마트폰·브라우저 안내 및 안전 종료 오버레이 */}
+      {unsupportedReason && (
+        <div className="fixed inset-0 z-50 bg-neutral-950/95 flex items-center justify-center p-6">
+          <div className="bg-neutral-900 border border-red-500/40 rounded-2xl max-w-md w-full p-6 text-center flex flex-col items-center gap-4 shadow-2xl">
+            <div className="w-12 h-12 rounded-full bg-red-500/20 text-red-400 flex items-center justify-center">
+              <AlertTriangle size={24} />
+            </div>
+            <h2 className="text-lg font-bold text-neutral-100">음성 인식 미지원 환경 안내</h2>
+            <p className="text-sm text-neutral-300 leading-relaxed">{unsupportedReason}</p>
+            <div className="flex gap-2.5 w-full mt-2">
+              <a
+                href={`intent://${window.location.host}${window.location.pathname}#Intent;scheme=https;package=com.android.chrome;end`}
+                className="flex-1 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-sm flex items-center justify-center"
+              >
+                Chrome으로 열기
+              </a>
+              <button
+                onClick={handleExitApp}
+                className="flex-1 py-2.5 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-neutral-200 font-semibold text-sm"
+              >
+                앱 종료
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 대본 직접 입력 모달 */}
       {showPasteModal && (
         <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
           <div className="bg-neutral-900 border border-neutral-700 rounded-xl w-full max-w-2xl p-6 flex flex-col gap-4">
@@ -663,6 +809,7 @@ export default function App() {
         </div>
       )}
 
+      {/* 도네이션(후원) 모달 */}
       {showDonateModal && (
         <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
           <div className="bg-neutral-900 border border-neutral-700 rounded-2xl w-full max-w-md p-6 flex flex-col items-center text-center gap-4">
