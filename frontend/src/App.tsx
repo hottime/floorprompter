@@ -10,10 +10,17 @@ import {
 } from './hooks/useScriptMatcher';
 import { parseFileClientSide, parseRawTextToSegments } from './utils/clientParser';
 
-// 구글 플레이 스토어 출시 후 실제 앱 상세 URL로 교체하세요
-const GOOGLE_PLAY_URL = 'https://google.com';
-// 안드로이드 기기에서 Google 음성 인식 엔진(Google 앱) 설치/업데이트를 유도하는 스토어 링크
-const GOOGLE_SPEECH_ENGINE_URL = 'https://google.com';
+// Google Play 스토어 공식 연결 URL 생성기
+const getStoreUrl = (packageId: string) => {
+  const isAndroid = /android/i.test(navigator.userAgent);
+  return isAndroid
+    ? `market://details?id=${packageId}`
+    : `https://google.com{packageId}`;
+};
+
+const PLAY_STORE_CHROME_URL = getStoreUrl('com.android.chrome');
+const PLAY_STORE_SPEECH_URL = getStoreUrl('com.google.android.tts');
+const GOOGLE_PLAY_APP_URL = getStoreUrl('kr.timefire.app.floorpromter');
 
 const LANG_OPTIONS: { code: SupportedLang; short: string; name: string }[] = [
   { code: 'ko-KR', short: 'KO', name: '한국어' },
@@ -44,7 +51,6 @@ export default function App() {
   const [rawText, setRawText] = useState<string>('');
   const [isMirrored, setIsMirrored] = useState<boolean>(false);
 
-  // 정밀 기기/음성 엔진 호환성 진단 결과
   const [compatIssue, setCompatIssue] = useState<CompatibilityIssue | null>(null);
 
   const [isManualScroll, setIsManualScroll] = useState<boolean>(false);
@@ -77,10 +83,12 @@ export default function App() {
   const progressPercent = totalCount > 0 ? Math.round((readCount / totalCount) * 100) : 0;
   const currentLangShort = LANG_OPTIONS.find((l) => l.code === lang)?.short || 'KO';
 
-  // 1. 초기 환경 및 브라우저 정밀 진단 (인앱 브라우저 / API 미지원 즉시 차단)
+  // 1. 초기 환경 및 Chrome 버전 정밀 진단
   useEffect(() => {
-    const ua = navigator.userAgent.toLowerCase();
-    const isInApp = /kakaotalk|instagram|naver|line|fbav|fban|everytime/.test(ua);
+    const ua = navigator.userAgent;
+    const uaLower = ua.toLowerCase();
+    const isAndroid = /android/.test(uaLower);
+    const isInApp = /kakaotalk|instagram|naver|line|fbav|fban|everytime/.test(uaLower);
     const SpeechRecognition =
       (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
 
@@ -88,20 +96,35 @@ export default function App() {
       setCompatIssue({
         title: '인앱 브라우저 실행 제한',
         description:
-          '카카오톡·네이버 등 내부 브라우저에서는 Google 음성 인식 엔진이 차단되어 작동하지 않습니다. 공식 Google Play 앱 또는 Chrome 브라우저에서 실행해 주세요.',
-        actionLabel: 'Google Play에서 공식 앱 설치',
-        actionUrl: GOOGLE_PLAY_URL,
+          '카카오톡·네이버 등 내부 브라우저에서는 음성 인식이 차단됩니다. 최신 Chrome 브라우저에서 실행해 주세요.',
+        actionLabel: 'Chrome 브라우저 열기 / 업데이트',
+        actionUrl: PLAY_STORE_CHROME_URL,
       });
       return;
     }
 
+    const chromeMatch = ua.match(/Chrome\/(\d+)/);
+    if (chromeMatch) {
+      const chromeMajorVersion = parseInt(chromeMatch[1], 10);
+      if (chromeMajorVersion < 120) {
+        setCompatIssue({
+          title: `Chrome 브라우저 업데이트 필요 (현재 v${chromeMajorVersion})`,
+          description:
+            '원활한 실시간 음성 인식을 위해 Chrome 120 이상 최신 버전이 필요합니다. Google Play 스토어에서 Chrome을 먼저 업데이트해 주세요.',
+          actionLabel: 'Google Play에서 Chrome 업데이트',
+          actionUrl: PLAY_STORE_CHROME_URL,
+        });
+        return;
+      }
+    }
+
     if (!SpeechRecognition) {
       setCompatIssue({
-        title: '음성 인식 엔진 미지원 기기',
+        title: '음성 인식 미지원 브라우저',
         description:
-          '현재 기기 또는 브라우저에는 실시간 음성 인식 기능이 내장되어 있지 않습니다. 공식 앱을 설치하거나 최신 Chrome 브라우저를 사용해 주세요.',
-        actionLabel: 'Google Play에서 공식 앱 설치',
-        actionUrl: GOOGLE_PLAY_URL,
+          '현재 브라우저는 실시간 음성 인식을 지원하지 않습니다. 최신 Chrome 브라우저를 설치해 주세요.',
+        actionLabel: isAndroid ? 'Google Play에서 Chrome 설치' : 'Chrome 다운로드 안내',
+        actionUrl: PLAY_STORE_CHROME_URL,
       });
     }
   }, []);
@@ -229,7 +252,6 @@ export default function App() {
   }, []);
 
   // 2. 실제 음성 엔진 응답 감시(Watchdog)가 포함된 음성 인식 시작
-  // Pixel 6a / Android 14 등에서 API 객체는 있으나 Google 음성 서비스가 응답 없이 멈추는 증상을 3.5초 내 감지
   const startRecordingWithLang = useCallback(
     (targetLang: SupportedLang) => {
       if (restartTimerRef.current) {
@@ -251,8 +273,8 @@ export default function App() {
         setCompatIssue({
           title: '음성 인식 엔진 미지원',
           description: '현재 기기에서 Web Speech API를 사용할 수 없습니다.',
-          actionLabel: 'Google Play에서 공식 앱 설치',
-          actionUrl: GOOGLE_PLAY_URL,
+          actionLabel: 'Google Play에서 Chrome 설치',
+          actionUrl: PLAY_STORE_CHROME_URL,
         });
         return;
       }
@@ -265,16 +287,18 @@ export default function App() {
 
       let audioStarted = false;
 
-      // 3.5초 안에 기기의 마이크/Google 음성 엔진이 실제로 가동(onaudiostart)되지 않으면 미설치/비활성화로 판정
       engineWatchdogRef.current = window.setTimeout(() => {
         if (!audioStarted && isRecordingRef.current) {
           stopRecording();
+          const isAndroid = /android/i.test(navigator.userAgent);
           setCompatIssue({
-            title: 'Google 음성 인식 서비스 응답 없음',
+            title: '음성 인식 엔진 응답 없음',
             description:
-              'Pixel 및 Android 14 이상 기기에서는 Google 앱(음성 인식 및 합성 엔진)이 최신 버전으로 설치 및 활성화되어 있어야 작동합니다. 필수 서비스를 먼저 설치·업데이트해 주세요.',
-            actionLabel: 'Google 음성 서비스 필수 설치',
-            actionUrl: GOOGLE_SPEECH_ENGINE_URL,
+              'Chrome 브라우저가 구버전이거나 Google 음성 인식 서비스가 비활성화되어 있습니다. Chrome 또는 Google 음성 서비스를 최신 버전으로 업데이트해 주세요.',
+            actionLabel: isAndroid
+              ? 'Google Play에서 Chrome 업데이트'
+              : 'Google 음성 서비스 확인',
+            actionUrl: isAndroid ? PLAY_STORE_CHROME_URL : PLAY_STORE_SPEECH_URL,
           });
         }
       }, 3500);
@@ -318,16 +342,16 @@ export default function App() {
             description:
               '마이크 권한이 차단되어 있거나 다른 앱에서 마이크를 사용 중입니다. 기기 설정에서 마이크 권한을 허용한 뒤 다시 시도해 주세요.',
             actionLabel: 'Google Play 공식 앱 확인',
-            actionUrl: GOOGLE_PLAY_URL,
+            actionUrl: GOOGLE_PLAY_APP_URL,
           });
         } else if (event.error === 'service-not-allowed' || event.error === 'language-not-supported') {
           stopRecording();
           setCompatIssue({
             title: '필수 음성 엔진 미설치',
             description:
-              '현재 기기에 선택된 언어의 Google 음성 인식 엔진이 설치되어 있지 않습니다. Google 앱 및 음성 인식 서비스를 먼저 설치해 주세요.',
+              '현재 기기에 선택된 언어의 Google 음성 인식 엔진이 설치되어 있지 않습니다. Google 음성 서비스를 먼저 설치·업데이트해 주세요.',
             actionLabel: '필수 음성 서비스 설치하기',
-            actionUrl: GOOGLE_SPEECH_ENGINE_URL,
+            actionUrl: PLAY_STORE_SPEECH_URL,
           });
         }
       };
@@ -356,7 +380,7 @@ export default function App() {
           description:
             '브라우저에서 음성 엔진을 시작할 수 없습니다. Google 음성 서비스 설치 상태를 확인해 주세요.',
           actionLabel: '필수 음성 서비스 설치하기',
-          actionUrl: GOOGLE_SPEECH_ENGINE_URL,
+          actionUrl: PLAY_STORE_SPEECH_URL,
         });
       }
     },
@@ -675,9 +699,9 @@ export default function App() {
               모든 대본과 음성은 서버에 저장되지 않고 내 브라우저에서만 안전하게 처리됩니다.
             </p>
 
-            {/* 공식 Google Play 스토어 안내 버튼 (비공식 직접 설치 배너 제거) */}
+            {/* 공식 Google Play 스토어 안내 버튼 */}
             <a
-              href={GOOGLE_PLAY_URL}
+              href={GOOGLE_PLAY_APP_URL}
               target="_blank"
               rel="noreferrer"
               className="mt-4 inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-neutral-900 hover:bg-neutral-800 border border-neutral-800 text-xs text-neutral-300 transition"
