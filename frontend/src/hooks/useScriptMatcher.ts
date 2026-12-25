@@ -9,7 +9,21 @@ export interface ScriptSegment {
   paragraphGap?: boolean;
 }
 
-// 대본 텍스트 분석 후 기본 언어 자동 감지
+const EN_STOPWORDS = new Set([
+  'the', 'a', 'an', 'and', 'or', 'but', 'if', 'then', 'else', 'when',
+  'at', 'by', 'for', 'with', 'about', 'against', 'between', 'into',
+  'through', 'during', 'before', 'after', 'above', 'below', 'to', 'from',
+  'up', 'down', 'in', 'out', 'on', 'off', 'over', 'under', 'again',
+  'further', 'once', 'here', 'there', 'where', 'why', 'how', 'all', 'any',
+  'both', 'each', 'few', 'more', 'most', 'other', 'some', 'such', 'no',
+  'nor', 'not', 'only', 'own', 'same', 'so', 'than', 'too', 'very',
+  'can', 'will', 'just', 'should', 'now', 'is', 'am', 'are', 'was', 'were',
+  'be', 'been', 'being', 'have', 'has', 'had', 'having', 'do', 'does', 'did',
+  'doing', 'of', 'it', 'its', 'this', 'that', 'these', 'those', 'i', 'me',
+  'my', 'we', 'our', 'you', 'your', 'he', 'him', 'his', 'she', 'her', 'they',
+  'them', 'their', 'what', 'which', 'who', 'whom', 'as', 'until', 'while'
+]);
+
 export function detectScriptLanguage(segments: { text: string }[]): SupportedLang {
   const sample = segments.slice(0, 15).map((s) => s.text).join(' ');
   const koCount = (sample.match(/[가-힣]/g) || []).length;
@@ -23,27 +37,46 @@ export function detectScriptLanguage(segments: { text: string }[]): SupportedLan
   return 'ko-KR';
 }
 
-// 한국어·일본어·중국어 음절/한자 정규화
 const normalizeSyllable = (str: string) =>
   str.replace(/[^가-힣\u3040-\u30ff\u4e00-\u9fffa-zA-Z0-9]/g, '').toLowerCase();
 
-const tokenizeEn = (str: string) =>
+// 일본어·중국어에서 문장마다 반복되는 흔한 어미/기능어 제거
+const cleanCjkFiller = (str: string, lang: SupportedLang) => {
+  const base = normalizeSyllable(str);
+  if (lang === 'ja-JP') {
+    return base.replace(/(ですね|ですよ|でした|ました|ですが|ます|です|こと|という|ている|ていた)/g, '');
+  }
+  if (lang === 'zh-CN') {
+    return base.replace(/(的是|了一个|我们|你们|他们|这个|那个|可以|因为|所以|但是|然后|如果)/g, '');
+  }
+  return base;
+};
+
+const tokenizeEnAll = (str: string) =>
   str
     .toLowerCase()
     .replace(/[^a-z0-9'\s]/g, ' ')
     .split(/\s+/)
     .filter((w) => w.length > 0);
 
-function matchSyllableSegment(spokenTail: string, target: string) {
-  const s = normalizeSyllable(spokenTail);
-  const t = normalizeSyllable(target);
-  if (s.length < 2 || t.length < 2) return { score: 0, progress: 0 };
+const tokenizeEnKeywords = (str: string) =>
+  tokenizeEnAll(str).filter((w) => w.length >= 3 && !EN_STOPWORDS.has(w));
+
+function matchSyllableSegment(spokenTail: string, target: string, lang: SupportedLang) {
+  const sRaw = cleanCjkFiller(spokenTail, lang);
+  const tRaw = cleanCjkFiller(target, lang);
+  // 기능어 제거 후 너무 짧아지면 원본 정규화 문자열로 폴백
+  const s = sRaw.length >= 2 ? sRaw : normalizeSyllable(spokenTail);
+  const t = tRaw.length >= 2 ? tRaw : normalizeSyllable(target);
+
+  if (s.length < 2 || t.length < 2) return { score: 0, progress: 0, matchedUnits: 0 };
 
   const directIdx = t.indexOf(s);
   if (directIdx !== -1) {
     return {
       score: 1.0,
       progress: Math.min(1, (directIdx + s.length) / t.length),
+      matchedUnits: s.length,
     };
   }
 
@@ -63,37 +96,56 @@ function matchSyllableSegment(spokenTail: string, target: string) {
   return {
     score: matchCount / sBigrams.length,
     progress: Math.min(1, lastPos / t.length),
+    matchedUnits: matchCount + 1,
   };
 }
 
 function matchEnglishSegment(spokenText: string, target: string) {
-  const sWords = tokenizeEn(spokenText).slice(-5);
-  const tWords = tokenizeEn(target);
-  if (sWords.length === 0 || tWords.length === 0) return { score: 0, progress: 0 };
+  const sKeywords = tokenizeEnKeywords(spokenText).slice(-7);
+  const tKeywords = tokenizeEnKeywords(target);
+  const tAllWords = tokenizeEnAll(target);
 
-  const tailPhrase = sWords.slice(-3).join(' ');
-  const targetPhrase = tWords.join(' ');
-  if (sWords.length >= 2 && targetPhrase.includes(tailPhrase)) {
-    const charIdx = targetPhrase.indexOf(tailPhrase) + tailPhrase.length;
-    return {
-      score: 1.0,
-      progress: Math.min(1, charIdx / targetPhrase.length),
-    };
+  if (tKeywords.length === 0) {
+    const sAll = tokenizeEnAll(spokenText).slice(-4);
+    if (sAll.length === 0 || tAllWords.length === 0) return { score: 0, progress: 0, matchedUnits: 0 };
+    const phrase = sAll.join(' ');
+    const targetStr = tAllWords.join(' ');
+    return targetStr.includes(phrase)
+      ? { score: 0.9, progress: 1, matchedUnits: sAll.length }
+      : { score: 0, progress: 0, matchedUnits: 0 };
   }
 
+  if (sKeywords.length === 0) return { score: 0, progress: 0, matchedUnits: 0 };
+
   let matchCount = 0;
-  let lastWordIdx = 0;
-  for (const sw of sWords) {
-    const foundIdx = tWords.indexOf(sw, lastWordIdx);
+  let lastKwIdx = 0;
+  let lastMatchedWord = '';
+
+  for (const kw of sKeywords) {
+    const foundIdx = tKeywords.indexOf(kw, lastKwIdx);
     if (foundIdx !== -1) {
       matchCount++;
-      lastWordIdx = foundIdx + 1;
+      lastKwIdx = foundIdx + 1;
+      lastMatchedWord = kw;
+    }
+  }
+
+  const spokenRatio = matchCount / sKeywords.length;
+  const targetCoverage = matchCount / Math.min(tKeywords.length, 6);
+  const combinedScore = spokenRatio * 0.7 + targetCoverage * 0.3;
+
+  let progress = 0;
+  if (lastMatchedWord) {
+    const wordPos = tAllWords.lastIndexOf(lastMatchedWord);
+    if (wordPos !== -1) {
+      progress = Math.min(1, (wordPos + 1) / tAllWords.length);
     }
   }
 
   return {
-    score: matchCount / sWords.length,
-    progress: Math.min(1, lastWordIdx / tWords.length),
+    score: combinedScore,
+    progress,
+    matchedUnits: matchCount,
   };
 }
 
@@ -102,7 +154,10 @@ export function useScriptMatcher(segments: ScriptSegment[], lang: SupportedLang)
   const [subProgress, setSubProgress] = useState<number>(0);
   const [status, setStatus] = useState<'listening' | 'paused_offscript'>('listening');
 
-  const isWordBased = lang === 'en-US';
+  const isEnglish = lang === 'en-US';
+  const isCjkForeign = lang === 'ja-JP' || lang === 'zh-CN';
+  // 영어·일본어·중국어는 모두 보수적 전진(1문장씩 안전하게 전환) 적용
+  const isStrictLang = isEnglish || isCjkForeign;
 
   const matchSpokenText = useCallback(
     (
@@ -114,10 +169,11 @@ export function useScriptMatcher(segments: ScriptSegment[], lang: SupportedLang)
     ) => {
       if (!segments.length || !fullTranscript.trim()) return;
 
+      const tailLen = isCjkForeign ? 18 : 14;
       const matchFn = (target: string) =>
-        isWordBased
+        isEnglish
           ? matchEnglishSegment(fullTranscript, target)
-          : matchSyllableSegment(normalizeSyllable(fullTranscript).slice(-14), target);
+          : matchSyllableSegment(normalizeSyllable(fullTranscript).slice(-tailLen), target, lang);
 
       // 수동 스크롤 중일 때는 현재 화면 내 문장만 탐색
       if (isManualMode && visibleStart !== undefined && visibleEnd !== undefined) {
@@ -127,15 +183,16 @@ export function useScriptMatcher(segments: ScriptSegment[], lang: SupportedLang)
 
         for (let i = Math.max(0, visibleStart); i <= Math.min(segments.length - 1, visibleEnd); i++) {
           if (i === activeId) continue;
-          const { score, progress } = matchFn(segments[i].text);
-          if (score > visScore) {
+          const { score, progress, matchedUnits } = matchFn(segments[i].text);
+          const minUnits = isEnglish ? 3 : isCjkForeign ? 4 : 2;
+          if (matchedUnits >= minUnits && score > visScore) {
             visScore = score;
             visId = i;
             visProgress = progress;
           }
         }
 
-        const threshold = isWordBased ? 0.65 : 0.42;
+        const threshold = isEnglish ? 0.72 : isCjkForeign ? 0.65 : 0.42;
         if (visId !== -1 && visScore >= threshold) {
           setActiveId(visId);
           setSubProgress(visProgress);
@@ -147,39 +204,61 @@ export function useScriptMatcher(segments: ScriptSegment[], lang: SupportedLang)
         return;
       }
 
-      // 1단계: 현재 커서 기준 바로 다음 3문장 정상 추적
-      const localEnd = Math.min(activeId + 3, segments.length - 1);
+      // 1단계: 현재 문장 및 다음 문장 추적
+      const lookAhead = isStrictLang ? 1 : 3;
+      const localEnd = Math.min(activeId + lookAhead, segments.length - 1);
+
+      const currentMatch = matchFn(segments[activeId].text);
+      const currentThreshold = isEnglish ? 0.45 : isCjkForeign ? 0.45 : 0.38;
+
+      if (currentMatch.score >= currentThreshold) {
+        setSubProgress((prev) => Math.max(prev, currentMatch.progress));
+        setStatus('listening');
+        // 외래어(영·일·중)는 현재 문장을 80% 이상 읽었을 때만 다음 문장으로 넘어감
+        if (isStrictLang && currentMatch.progress < 0.8) {
+          return;
+        }
+      }
+
       let bestId = activeId;
       let bestScore = 0;
       let bestProgress = 0;
+      let bestUnits = 0;
 
-      for (let i = activeId; i <= localEnd; i++) {
-        const { score, progress } = matchFn(segments[i].text);
+      for (let i = activeId + 1; i <= localEnd; i++) {
+        const { score, progress, matchedUnits } = matchFn(segments[i].text);
         if (score > bestScore) {
           bestScore = score;
           bestId = i;
           bestProgress = progress;
+          bestUnits = matchedUnits;
         }
       }
 
-      const localThreshold = isWordBased ? 0.55 : 0.38;
-      if (bestScore >= localThreshold) {
+      const nextThreshold = isEnglish ? 0.72 : isCjkForeign ? 0.65 : 0.38;
+      const minRequiredUnits = isEnglish ? 3 : isCjkForeign ? 4 : 1;
+
+      if (bestId > activeId && bestScore >= nextThreshold && bestUnits >= minRequiredUnits) {
         setActiveId(bestId);
-        setSubProgress((prev) =>
-          bestId === activeId ? Math.max(prev, bestProgress) : bestProgress
-        );
+        setSubProgress(bestProgress);
+        setStatus('listening');
+        return;
+      }
+
+      if (currentMatch.score >= currentThreshold) {
         setStatus('listening');
         return;
       }
 
       // 2단계: 엄격한 건너뛰기 (뒤쪽에서 100% 일치 + 중복 0개일 때만)
-      if (isWordBased) {
-        const sWords = tokenizeEn(fullTranscript);
-        if (sWords.length >= 4) {
-          const phrase = sWords.slice(-5).join(' ');
+      if (isEnglish) {
+        const sAllWords = tokenizeEnAll(fullTranscript);
+        const sKeywords = tokenizeEnKeywords(fullTranscript);
+        if (sAllWords.length >= 6 && sKeywords.length >= 3) {
+          const phrase = sAllWords.slice(-6).join(' ');
           const exactMatches: number[] = [];
           for (let i = activeId + 1; i < segments.length; i++) {
-            if (tokenizeEn(segments[i].text).join(' ').includes(phrase)) {
+            if (tokenizeEnAll(segments[i].text).join(' ').includes(phrase)) {
               exactMatches.push(i);
             }
           }
@@ -193,7 +272,8 @@ export function useScriptMatcher(segments: ScriptSegment[], lang: SupportedLang)
         }
       } else {
         const cleanFull = normalizeSyllable(fullTranscript);
-        if (cleanFull.length >= 6) {
+        const minJumpLen = isCjkForeign ? 8 : 6;
+        if (cleanFull.length >= minJumpLen) {
           const exactMatches: { id: number; progress: number }[] = [];
           for (let i = activeId + 1; i < segments.length; i++) {
             const targetNorm = normalizeSyllable(segments[i].text);
@@ -218,7 +298,7 @@ export function useScriptMatcher(segments: ScriptSegment[], lang: SupportedLang)
 
       setStatus('paused_offscript');
     },
-    [activeId, segments, isWordBased]
+    [activeId, segments, lang, isEnglish, isCjkForeign, isStrictLang]
   );
 
   const jumpToSegment = useCallback((id: number) => {
