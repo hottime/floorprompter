@@ -49,10 +49,32 @@ export default function App() {
 
   const langMenuRef = useRef<HTMLDivElement | null>(null);
 
+  // 앱이 화면에 떠 있는 동안 스마트폰/태블릿 화면 자동 꺼짐(절전) 방지
+  useEffect(() => {
+    let wakeLock: any = null;
+    const requestWakeLock = async () => {
+      try {
+        if ('wakeLock' in navigator) {
+          wakeLock = await (navigator as any).wakeLock.request('screen');
+        }
+      } catch {}
+    };
+
+    requestWakeLock();
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') requestWakeLock();
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+      if (wakeLock) wakeLock.release().catch(() => {});
+    };
+  }, []);
+
   // 1. 대본 매칭 엔진 훅
   const { activeId, subProgress, jumpToSegment, status, matchSpokenText } = useScriptMatcher(segments, lang);
 
-  // 아래 4줄을 추가하세요
   const activeStateRef = useRef({ activeId: 0, subProgress: 0 });
   useEffect(() => {
     activeStateRef.current = { activeId, subProgress };
