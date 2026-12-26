@@ -2,7 +2,7 @@
       "relation": ["delegate_permission/common.handle_all_urls"],
       "target": {
         "namespace": "android_app",
-        "package_name": "kr.timefire.app.floorprompter.closetest",
-        "sha256_cert_fingerprints": ["BA:1F:44:C9:5A:42:CE:F0:47:2C:62:46:6E:72:12:BF:DD:5D:3C:7E:7C:AE:D4:C1:0F:13:28:5C:47:87:4F:9C"]
+        "package_name": "kr.timefire.app.floorprompter",
+        "sha256_cert_fingerprints": ["EA:68:83:2E:63:38:81:C9:CC:31:92:83:F3:A5:15:53:87:2A:EF:7B:2D:33:13:FF:C8:7D:85:7F:92:9F:35:A3"]
       }
     }]
