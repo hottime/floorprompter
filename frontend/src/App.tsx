@@ -18,7 +18,7 @@ import {
 import { useAutoScroll } from './hooks/useAutoScroll';
 import { parseFileClientSide, parseRawTextToSegments } from './utils/clientParser';
 
-// 디버그 슬라이스 바 표시 스위치 (나중에 필요할 때 true로만 변경하면 즉시 활성화)
+// 디버그 슬라이스 바 표시 스위치 배포 false (나중에 필요할 때 true로만 변경하면 즉시 활성화)
 import { DebugFooter } from './components/DebugFooter';
 const SHOW_DEBUG_BAR = false;
 
