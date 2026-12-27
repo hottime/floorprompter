@@ -25,6 +25,12 @@ const SHOW_DEBUG_BAR = false;
 // Google Play 스토어 공식 앱 링크 생성 (안드로이드 Intent URI + 웹 폴백)
 const GOOGLE_PLAY_APP_URL = buildPlayStoreUrl('kr.timefire.app.floorprompter');
 
+// 도네이션 주소
+
+// QR 자동 해독 미지원 브라우저용 예비 링크 및 해외 후원 링크
+const FALLBACK_KAKAOPAY_URL = 'https://kakaopay.com';
+const BUYMEACOFFEE_URL = 'https://buymeacoffee.com';
+
 
 const LANG_OPTIONS: { code: SupportedLang; short: string; name: string }[] = [
   { code: 'ko-KR', short: 'KO', name: '한국어' },
@@ -43,6 +49,7 @@ export default function App() {
   const [showDonateModal, setShowDonateModal] = useState<boolean>(false);
   const [donateDismissed, setDonateDismissed] = useState<boolean>(false);
   const [qrLoaded, setQrLoaded] = useState<boolean>(true);
+  const [decodedQrUrl, setDecodedQrUrl] = useState<string | null>(null);
   const [rawText, setRawText] = useState<string>('');
   const [isMirrored, setIsMirrored] = useState<boolean>(false);
   const [compatIssue, setCompatIssue] = useState<CompatibilityIssue | null>(null);
@@ -250,6 +257,22 @@ export default function App() {
     document.body.innerHTML =
       '<div style="height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;background:#0a0a0a;color:#a3a3a3;font-family:sans-serif;text-align:center;padding:24px;"><p style="font-size:18px;font-weight:bold;color:#f5f5f5;margin-bottom:8px;">FloorPrompter가 종료되었습니다</p><p style="font-size:14px;">창을 닫아주세요.</p></div>';
   };
+
+  // 로드된 QR 이미지에서 실제 URL 자동 추출
+  const handleQrImageLoad = async (e: React.SyntheticEvent<HTMLImageElement>) => {
+    try {
+      if ('BarcodeDetector' in window) {
+        const detector = new (window as any).BarcodeDetector({ formats: ['qr_code'] });
+        const barcodes = await detector.detect(e.currentTarget);
+        if (barcodes.length > 0 && barcodes[0].rawValue) {
+          setDecodedQrUrl(barcodes[0].rawValue);
+        }
+      }
+    } catch {
+      // 미지원 브라우저에서는 FALLBACK_KAKAOPAY_URL로 자동 대체
+    }
+  };
+
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -668,22 +691,36 @@ export default function App() {
               FloorPrompter는 로그인이나 서버 저장 없이 브라우저에서 무료로 동작합니다.<br />
               보내주신 후원은 기능 개선과 무료 운영 유지에 큰 힘이 됩니다.
             </p>
+
+            {/* 카카오페이 QR (클릭 시 바로 카카오페이 송금 링크 연결) */}
             {qrLoaded && (
-              <div className="flex flex-col items-center gap-2">
-                <div className="bg-white p-3 rounded-xl">
+              <a
+                href={decodedQrUrl || FALLBACK_KAKAOPAY_URL}
+                target="_blank"
+                rel="noreferrer"
+                title="클릭하여 카카오페이로 바로 송금하기"
+                className="group flex flex-col items-center gap-2 cursor-pointer"
+              >
+                <div className="bg-white p-3 rounded-xl ring-2 ring-transparent group-hover:ring-[#FEE500] transition">
                   <img
                     src="/kakaopay-qr.png"
                     alt="카카오페이 후원 QR"
+                    onLoad={handleQrImageLoad}
                     onError={() => setQrLoaded(false)}
                     className="w-40 h-40 object-contain"
                   />
                 </div>
-                <span className="text-xs text-neutral-400">스마트폰 카메라로 스캔 (카카오페이 송금)</span>
-              </div>
+                <span className="text-xs text-amber-300 group-hover:underline flex items-center gap-1">
+                  <span>QR 터치(클릭) 또는 카메라 스캔으로 카카오페이 송금</span>
+                  <ExternalLink size={12} />
+                </span>
+              </a>
             )}
+
+            {/* Buy Me a Coffee 및 앱 종료 */}
             <div className="w-full flex items-center gap-2">
               <a
-                href="https://buymeacoffee.com"
+                href={BUYMEACOFFEE_URL}
                 target="_blank"
                 rel="noreferrer"
                 className="flex-1 py-2.5 rounded-lg bg-[#FFDD00] hover:bg-[#f5d400] text-neutral-950 font-bold text-sm transition"
@@ -700,6 +737,7 @@ export default function App() {
           </div>
         </div>
       )}
+
     </div>
   );
 }
