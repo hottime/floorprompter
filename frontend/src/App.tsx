@@ -612,7 +612,7 @@ export default function App() {
         />
       )}
 
-      {/* 호환성 안내 모달 */}
+      {/* 호환성 및 마이크 권한 안내 모달 */}
       {compatIssue && (
         <div className="fixed inset-0 z-50 bg-neutral-950/95 flex items-center justify-center p-6">
           <div className="bg-neutral-900 border border-amber-500/40 rounded-2xl max-w-md w-full p-6 text-center flex flex-col items-center gap-4 shadow-2xl">
@@ -622,15 +622,28 @@ export default function App() {
             <h2 className="text-lg font-bold text-neutral-100">{compatIssue.title}</h2>
             <p className="text-sm text-neutral-300 leading-relaxed">{compatIssue.description}</p>
             <div className="flex flex-col gap-2 w-full mt-2">
-              <a
-                href={compatIssue.actionUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="w-full py-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-sm flex items-center justify-center gap-1.5 transition"
-              >
-                <span>{compatIssue.actionLabel}</span>
-                <ExternalLink size={15} />
-              </a>
+              {compatIssue.actionUrl ? (
+                <a
+                  href={compatIssue.actionUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="w-full py-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-sm flex items-center justify-center gap-1.5 transition"
+                >
+                  <span>{compatIssue.actionLabel}</span>
+                  <ExternalLink size={15} />
+                </a>
+              ) : (
+                <button
+                  onClick={() => {
+                    setCompatIssue(null);
+                    if (segments.length > 0) startRecordingWithLang(lang);
+                  }}
+                  className="w-full py-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-sm flex items-center justify-center gap-1.5 transition"
+                >
+                  <Mic size={16} />
+                  <span>마이크 허용 후 다시 시작하기</span>
+                </button>
+              )}
               <button
                 onClick={() => setCompatIssue(null)}
                 className="w-full py-2.5 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-neutral-200 font-medium text-sm transition"
@@ -647,6 +660,7 @@ export default function App() {
           </div>
         </div>
       )}
+
 
       {/* 대본 직접 입력 모달 */}
       {showPasteModal && (
