@@ -25,12 +25,9 @@ const SHOW_DEBUG_BAR = false;
 // Google Play 스토어 공식 앱 링크 생성 (안드로이드 Intent URI + 웹 폴백)
 const GOOGLE_PLAY_APP_URL = buildPlayStoreUrl('kr.timefire.app.floorprompter');
 
-// 도네이션 주소
-
-// QR 자동 해독 미지원 브라우저용 예비 링크 및 해외 후원 링크
+// QR 자동 해독 미지원 브라우저용 예비 링크 및 해외 후원 링크 (본인 링크로 교체하세요)
 const FALLBACK_KAKAOPAY_URL = 'https://kakaopay.com';
 const BUYMEACOFFEE_URL = 'https://buymeacoffee.com';
-
 
 const LANG_OPTIONS: { code: SupportedLang; short: string; name: string }[] = [
   { code: 'ko-KR', short: 'KO', name: '한국어' },
@@ -101,7 +98,6 @@ export default function App() {
     getVisibleSegmentRange,
   } = useAutoScroll(segments.length, activeStateRef, isListeningRef);
 
-
   // 3. 음성 인식 및 6단어 FIFO 슬라이싱 훅
   const handleSliceReady = useCallback(
     (fifoSliceText: string) => {
@@ -130,6 +126,41 @@ export default function App() {
 
   isListeningRef.current = isRecording;
 
+  // 마이크 권한 거부 시 첫 페이지로 자동 복귀하여 권한 안내 화면 표시
+  useEffect(() => {
+    if (compatIssue?.type === 'mic_denied' && segments.length > 0) {
+      stopRecording();
+      setSegments([]);
+      resetScrollTop();
+    }
+  }, [compatIssue, segments.length, stopRecording, resetScrollTop]);
+
+  // 첫 페이지에서 마이크 권한 재요청 핸들러
+  const handleRetryMicPermission = async () => {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream.getTracks().forEach((track) => track.stop());
+      setCompatIssue(null);
+    } catch {
+      alert('아직 마이크 권한이 허용되지 않았습니다.\n기기 설정(앱 정보 → 권한 → 마이크) 또는 브라우저 주소창에서 마이크를 허용해 주세요.');
+    }
+  };
+
+  // 로드된 QR 이미지에서 실제 URL 자동 추출
+  const handleQrImageLoad = async (e: React.SyntheticEvent<HTMLImageElement>) => {
+    try {
+      if ('BarcodeDetector' in window) {
+        const detector = new (window as any).BarcodeDetector({ formats: ['qr_code'] });
+        const barcodes = await detector.detect(e.currentTarget);
+        if (barcodes.length > 0 && barcodes[0].rawValue) {
+          setDecodedQrUrl(barcodes[0].rawValue);
+        }
+      }
+    } catch {
+      // 미지원 브라우저에서는 FALLBACK_KAKAOPAY_URL로 자동 대체
+    }
+  };
+
   const moveCursorToSegment = useCallback(
     (targetId: number) => {
       clearFifoBuffer();
@@ -149,6 +180,7 @@ export default function App() {
 
     if (isInApp) {
       setCompatIssue({
+        type: 'compat',
         title: '인앱 브라우저 실행 제한',
         description: '카카오톡·네이버 등 내부 브라우저에서는 음성 인식이 차단됩니다. Google Chrome에서 실행해 주세요.',
         actionLabel: 'Google Chrome 열기 / 업데이트',
@@ -160,6 +192,7 @@ export default function App() {
     const chromeMatch = ua.match(/Chrome\/(\d+)/);
     if (chromeMatch && parseInt(chromeMatch[1], 10) < 120) {
       setCompatIssue({
+        type: 'compat',
         title: `Chrome 브라우저 업데이트 필요 (현재 v${chromeMatch[1]})`,
         description: '실시간 음성 인식을 위해 Google Chrome 최신 버전(v120 이상)이 필요합니다.',
         actionLabel: 'Google Play에서 Chrome 업데이트',
@@ -170,6 +203,7 @@ export default function App() {
 
     if (!SpeechRecognition) {
       setCompatIssue({
+        type: 'compat',
         title: '음성 인식 미지원 브라우저',
         description: '현재 브라우저는 실시간 음성 인식을 지원하지 않습니다. Google Chrome 최신 버전을 설치해 주세요.',
         actionLabel: isAndroid ? 'Google Play에서 Chrome 설치' : 'Chrome 브라우저 안내',
@@ -258,26 +292,10 @@ export default function App() {
       '<div style="height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;background:#0a0a0a;color:#a3a3a3;font-family:sans-serif;text-align:center;padding:24px;"><p style="font-size:18px;font-weight:bold;color:#f5f5f5;margin-bottom:8px;">FloorPrompter가 종료되었습니다</p><p style="font-size:14px;">창을 닫아주세요.</p></div>';
   };
 
-  // 로드된 QR 이미지에서 실제 URL 자동 추출
-  const handleQrImageLoad = async (e: React.SyntheticEvent<HTMLImageElement>) => {
-    try {
-      if ('BarcodeDetector' in window) {
-        const detector = new (window as any).BarcodeDetector({ formats: ['qr_code'] });
-        const barcodes = await detector.detect(e.currentTarget);
-        if (barcodes.length > 0 && barcodes[0].rawValue) {
-          setDecodedQrUrl(barcodes[0].rawValue);
-        }
-      }
-    } catch {
-      // 미지원 브라우저에서는 FALLBACK_KAKAOPAY_URL로 자동 대체
-    }
-  };
-
-
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement)?.tagName;
-      if (showPasteModal || showDonateModal || compatIssue || tag === 'TEXTAREA' || tag === 'INPUT') return;
+      if (showPasteModal || showDonateModal || (compatIssue && compatIssue.type !== 'mic_denied') || tag === 'TEXTAREA' || tag === 'INPUT') return;
 
       if (e.code === 'Space') {
         e.preventDefault();
@@ -452,7 +470,7 @@ export default function App() {
               <button
                 onClick={() => setFontSize((f) => Math.max(20, f - 2))}
                 className="p-1.5 hover:text-amber-300"
-                title="글자 작게 (최소 10)"
+                title="글자 작게 (최소 20)"
               >
                 <ZoomOut size={15} />
               </button>
@@ -465,7 +483,6 @@ export default function App() {
                 <ZoomIn size={15} />
               </button>
             </div>
-
 
             <button
               onClick={() => setShowDonateModal(true)}
@@ -494,27 +511,52 @@ export default function App() {
         className="flex-1 overflow-y-auto px-4 sm:px-6 md:px-10 pt-[38vh] pb-[64vh] transition-transform duration-200 z-0"
       >
         {segments.length === 0 ? (
-          <div className="flex flex-col items-center justify-center gap-4 text-neutral-400 -mt-[15vh] text-center">
-            <p className="text-base sm:text-lg">PDF, DOCX, MD, TXT 파일을 화면에 끌어다 놓거나</p>
-            <button
-              onClick={() => setShowPasteModal(true)}
-              className="px-5 py-2.5 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-neutral-100 font-medium text-sm sm:text-base"
-            >
-              여기를 눌러 일반 텍스트 직접 붙여넣기
-            </button>
-            <p className="text-xs text-neutral-500 mt-2">
-              모든 대본과 음성은 서버에 저장되지 않고 내 브라우저에서만 안전하게 처리됩니다.
-            </p>
-            <a
-              href={GOOGLE_PLAY_APP_URL}
-              target="_blank"
-              rel="noreferrer"
-              className="mt-4 inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-neutral-900 hover:bg-neutral-800 border border-neutral-800 text-xs text-neutral-300 transition"
-            >
-              <span>Google Play 스토어에서 공식 앱 받기</span>
-              <ExternalLink size={13} className="text-neutral-500" />
-            </a>
-          </div>
+          compatIssue?.type === 'mic_denied' ? (
+            <div className="flex flex-col items-center justify-center gap-4 text-neutral-300 -mt-[15vh] text-center max-w-md mx-auto px-4">
+              <div className="w-14 h-14 rounded-full bg-amber-500/20 text-amber-400 flex items-center justify-center">
+                <MicOff size={28} />
+              </div>
+              <h2 className="text-lg sm:text-xl font-bold text-neutral-100">{compatIssue.title}</h2>
+              <p className="text-xs sm:text-sm text-neutral-400 leading-relaxed">
+                {compatIssue.description}
+              </p>
+              <button
+                onClick={handleRetryMicPermission}
+                className="mt-2 px-6 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-sm flex items-center gap-2 shadow-lg transition"
+              >
+                <Mic size={17} />
+                <span>{compatIssue.actionLabel}</span>
+              </button>
+              <button
+                onClick={() => setCompatIssue(null)}
+                className="text-xs text-neutral-500 hover:text-neutral-300 underline underline-offset-4 mt-1"
+              >
+                마이크 없이 수동 스크롤로만 사용하기
+              </button>
+            </div>
+          ) : (
+            <div className="flex flex-col items-center justify-center gap-4 text-neutral-400 -mt-[15vh] text-center">
+              <p className="text-base sm:text-lg">PDF, DOCX, MD, TXT 파일을 화면에 끌어다 놓거나</p>
+              <button
+                onClick={() => setShowPasteModal(true)}
+                className="px-5 py-2.5 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-neutral-100 font-medium text-sm sm:text-base"
+              >
+                여기를 눌러 일반 텍스트 직접 붙여넣기
+              </button>
+              <p className="text-xs text-neutral-500 mt-2">
+                모든 대본과 음성은 서버에 저장되지 않고 내 브라우저에서만 안전하게 처리됩니다.
+              </p>
+              <a
+                href={GOOGLE_PLAY_APP_URL}
+                target="_blank"
+                rel="noreferrer"
+                className="mt-4 inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-neutral-900 hover:bg-neutral-800 border border-neutral-800 text-xs text-neutral-300 transition"
+              >
+                <span>Google Play 스토어에서 공식 앱 받기</span>
+                <ExternalLink size={13} className="text-neutral-500" />
+              </a>
+            </div>
+          )
         ) : (
           <div
             style={{
@@ -551,8 +593,6 @@ export default function App() {
                 </React.Fragment>
               );
             })}
-
-
           </div>
         )}
       </main>
@@ -601,7 +641,6 @@ export default function App() {
         </div>
       )}
 
-
       {/* 하단 고정 상태 및 6단어 FIFO 디버그 바 */}
       {segments.length > 0 && (
         <DebugFooter
@@ -612,8 +651,8 @@ export default function App() {
         />
       )}
 
-      {/* 호환성 및 마이크 권한 안내 모달 */}
-      {compatIssue && (
+      {/* 호환성 안내 모달 (Chrome 업데이트 / Google 음성 엔진 누락 전용) */}
+      {compatIssue && compatIssue.type !== 'mic_denied' && (
         <div className="fixed inset-0 z-50 bg-neutral-950/95 flex items-center justify-center p-6">
           <div className="bg-neutral-900 border border-amber-500/40 rounded-2xl max-w-md w-full p-6 text-center flex flex-col items-center gap-4 shadow-2xl">
             <div className="w-12 h-12 rounded-full bg-amber-500/20 text-amber-400 flex items-center justify-center">
@@ -622,7 +661,7 @@ export default function App() {
             <h2 className="text-lg font-bold text-neutral-100">{compatIssue.title}</h2>
             <p className="text-sm text-neutral-300 leading-relaxed">{compatIssue.description}</p>
             <div className="flex flex-col gap-2 w-full mt-2">
-              {compatIssue.actionUrl ? (
+              {compatIssue.actionUrl && (
                 <a
                   href={compatIssue.actionUrl}
                   target="_blank"
@@ -632,17 +671,6 @@ export default function App() {
                   <span>{compatIssue.actionLabel}</span>
                   <ExternalLink size={15} />
                 </a>
-              ) : (
-                <button
-                  onClick={() => {
-                    setCompatIssue(null);
-                    if (segments.length > 0) startRecordingWithLang(lang);
-                  }}
-                  className="w-full py-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-sm flex items-center justify-center gap-1.5 transition"
-                >
-                  <Mic size={16} />
-                  <span>마이크 허용 후 다시 시작하기</span>
-                </button>
               )}
               <button
                 onClick={() => setCompatIssue(null)}
@@ -660,7 +688,6 @@ export default function App() {
           </div>
         </div>
       )}
-
 
       {/* 대본 직접 입력 모달 */}
       {showPasteModal && (
@@ -705,8 +732,6 @@ export default function App() {
               FloorPrompter는 로그인이나 서버 저장 없이 브라우저에서 무료로 동작합니다.<br />
               보내주신 후원은 기능 개선과 무료 운영 유지에 큰 힘이 됩니다.
             </p>
-
-            {/* 카카오페이 QR (클릭 시 바로 카카오페이 송금 링크 연결) */}
             {qrLoaded && (
               <a
                 href={decodedQrUrl || FALLBACK_KAKAOPAY_URL}
@@ -730,8 +755,6 @@ export default function App() {
                 </span>
               </a>
             )}
-
-            {/* Buy Me a Coffee 및 앱 종료 */}
             <div className="w-full flex items-center gap-2">
               <a
                 href={BUYMEACOFFEE_URL}
@@ -751,7 +774,6 @@ export default function App() {
           </div>
         </div>
       )}
-
     </div>
   );
 }

@@ -2,6 +2,7 @@ import { useState, useRef, useCallback } from 'react';
 import type { ScriptSegment, SupportedLang } from './useScriptMatcher';
 
 export interface CompatibilityIssue {
+  type?: 'mic_denied' | 'compat';
   title: string;
   description: string;
   actionLabel: string;
@@ -95,6 +96,7 @@ export function useSpeechRecognition({
 
       if (!SpeechRecognition) {
         onCompatIssue({
+          type: 'compat',
           title: '음성 인식 엔진 미지원',
           description: '현재 기기에서 Web Speech API를 사용할 수 없습니다.',
           actionLabel: 'Google Play에서 Chrome 설치',
@@ -108,7 +110,7 @@ export function useSpeechRecognition({
       const shortLabel = targetLang === 'en-US' ? 'EN' : targetLang === 'ja-JP' ? 'JA' : targetLang === 'zh-CN' ? 'ZH' : 'KO';
       setDebugSlice(`[${shortLabel} 듣는 중] ${fifoWordsRef.current.join(' ')}`);
 
-      // 마이크 권한 상태 사전 점검 (권한 미체크/차단과 크롬 엔진 오류를 명확히 분리)
+      // 마이크 권한 상태 사전 점검 (권한 미체크/거부와 크롬 엔진 오류를 명확히 분리)
       const checkMicPermission = async (): Promise<'granted' | 'denied' | 'prompt'> => {
         try {
           if (navigator.permissions && navigator.permissions.query) {
@@ -126,10 +128,11 @@ export function useSpeechRecognition({
         if (micState === 'denied') {
           stopRecording();
           onCompatIssue({
-            title: '마이크 사용 권한이 꺼져 있습니다',
+            type: 'mic_denied',
+            title: '마이크 사용 권한이 필요합니다',
             description:
-              '실시간 음성 추적을 사용하려면 마이크 권한이 필요합니다. 주소창 왼쪽 자물쇠(설정) 아이콘 또는 기기 앱 설정에서 마이크를 "허용"으로 변경해 주세요.',
-            actionLabel: '',
+              '실시간 음성 추적을 위해 마이크 권한을 허용해 주세요. [기기 설정 → 앱 → FloorPrompter → 권한 → 마이크 허용] 또는 브라우저 주소창 설정에서 허용할 수 있습니다.',
+            actionLabel: '마이크 권한 다시 확인하기',
             actionUrl: '',
           });
           return;
@@ -150,6 +153,7 @@ export function useSpeechRecognition({
             if (!audioStarted && isRecordingRef.current) {
               stopRecording();
               onCompatIssue({
+                type: 'compat',
                 title: 'Android 음성 인식 서비스 확인 필요',
                 description:
                   '마이크 권한은 허용되어 있으나 Google 음성 인식 엔진이 응답하지 않습니다. Chrome 브라우저를 최신 버전으로 업데이트해 주세요.',
@@ -172,6 +176,7 @@ export function useSpeechRecognition({
           audioStarted = true;
           const totalLen = event.results.length;
 
+          // 최근 결과 조각들에서 단어를 추출하여 6단어 FIFO 슬라이딩 윈도우 유지
           const streamParts: string[] = [];
           const startIdx = Math.max(0, totalLen - 4);
           for (let i = startIdx; i < totalLen; i++) {
@@ -208,15 +213,17 @@ export function useSpeechRecognition({
           if (event.error === 'not-allowed') {
             stopRecording();
             onCompatIssue({
-              title: '마이크 사용 권한 허용 필요',
+              type: 'mic_denied',
+              title: '마이크 사용 권한이 거부되었습니다',
               description:
-                '마이크 사용이 체크(허용)되지 않아 음성 인식을 시작할 수 없습니다. 브라우저 또는 앱 설정에서 마이크 권한을 허용한 뒤 다시 시도해 주세요.',
-              actionLabel: '',
+                '실시간 음성 추적을 사용하려면 마이크 허용이 필요합니다. [기기 설정 → 앱 → FloorPrompter → 권한 → 마이크 허용] 또는 브라우저 주소창 설정에서 마이크를 켠 뒤 아래 버튼을 눌러주세요.',
+              actionLabel: '마이크 권한 다시 확인하기',
               actionUrl: '',
             });
           } else if (event.error === 'audio-capture') {
             stopRecording();
             onCompatIssue({
+              type: 'compat',
               title: '마이크 장치를 찾을 수 없음',
               description:
                 '연결된 마이크가 없거나 다른 앱(통화·녹음 등)이 마이크를 사용 중입니다. 마이크 연결 상태를 확인해 주세요.',
@@ -226,6 +233,7 @@ export function useSpeechRecognition({
           } else if (event.error === 'service-not-allowed' || event.error === 'language-not-supported') {
             stopRecording();
             onCompatIssue({
+              type: 'compat',
               title: '필수 Google 음성 엔진 설치 필요',
               description:
                 '기기에 Google 음성 인식 엔진(Speech Recognition & Synthesis)이 설치되어 있지 않거나 비활성화되어 있습니다.',
