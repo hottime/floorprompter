@@ -141,6 +141,8 @@ export function useSpeechRecognition({
         if (!isRecordingRef.current) return;
 
         const micState = await checkMicPermission();
+        if (!isRecordingRef.current) return;
+
         if (micState === 'denied') {
           stopRecording();
           onCompatIssue({
@@ -187,6 +189,7 @@ export function useSpeechRecognition({
         };
 
         recognition.onresult = (event: any) => {
+          if (!isRecordingRef.current) return;
           audioStarted = true;
           const totalLen = event.results.length;
 
@@ -219,6 +222,9 @@ export function useSpeechRecognition({
         };
 
         recognition.onerror = (event: any) => {
+          // 이미 수동 전환 등으로 녹음이 중지된 상태면 뒤늦은 에러를 무시
+          if (!isRecordingRef.current) return;
+
           if (watchdogTimerRef.current) {
             window.clearTimeout(watchdogTimerRef.current);
             watchdogTimerRef.current = null;

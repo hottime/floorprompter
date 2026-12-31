@@ -130,12 +130,28 @@ export default function App() {
 
   isListeningRef.current = isRecording;
 
+  // 수동 전용 모드가 켜지면 남아있는 마이크 거부 상태를 즉시 해제
+  useEffect(() => {
+    if (manualOnlyMode && compatIssue?.type === 'mic_denied') {
+      setCompatIssue(null);
+    }
+  }, [manualOnlyMode, compatIssue]);
+
   // 마이크 권한 거부 시 대본(segments)은 유지하고 녹음만 중지
   useEffect(() => {
     if (compatIssue?.type === 'mic_denied') {
       stopRecording();
     }
   }, [compatIssue, stopRecording]);
+
+  // 마이크 없이 수동/정속 스크롤로 즉시 진입하는 핸들러
+  const handleEnterWithoutMic = (initialCruiseSpeed: number) => {
+    stopRecording();
+    setManualOnlyMode(true);
+    setCruiseSpeed(initialCruiseSpeed);
+    setCompatIssue(null);
+    resumeAutoScroll();
+  };
 
   // 마이크 권한 재요청 핸들러
   const handleRetryMicPermission = async () => {
@@ -335,6 +351,7 @@ export default function App() {
   const readCount = totalCount > 0 ? activeId + 1 : 0;
   const progressPercent = totalCount > 0 ? Math.round((readCount / totalCount) * 100) : 0;
   const currentLangShort = LANG_OPTIONS.find((l) => l.code === lang)?.short || 'KO';
+  const showMicDeniedView = compatIssue?.type === 'mic_denied' && !manualOnlyMode;
 
   const renderStatusBadge = () => {
     if (segments.length === 0) {
@@ -563,41 +580,36 @@ export default function App() {
         style={{ transform: isMirrored ? 'scaleX(-1)' : 'none' }}
         className="flex-1 overflow-y-auto px-4 sm:px-6 md:px-10 pt-[38vh] pb-[64vh] transition-transform duration-200 z-0"
       >
-        {compatIssue?.type === 'mic_denied' ? (
+        {showMicDeniedView ? (
           <div className="flex flex-col items-center justify-center gap-4 text-neutral-300 -mt-[15vh] text-center max-w-md mx-auto px-4">
             <div className="w-14 h-14 rounded-full bg-amber-500/20 text-amber-400 flex items-center justify-center">
               <MicOff size={28} />
             </div>
-            <h2 className="text-lg sm:text-xl font-bold text-neutral-100">{compatIssue.title}</h2>
+            <h2 className="text-lg sm:text-xl font-bold text-neutral-100">{compatIssue?.title}</h2>
             <p className="text-xs sm:text-sm text-neutral-400 leading-relaxed">
-              {compatIssue.description}
+              {compatIssue?.description}
             </p>
-            <button
-              onClick={handleRetryMicPermission}
-              className="mt-2 px-6 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-sm flex items-center gap-2 shadow-lg transition"
-            >
-              <Mic size={17} />
-              <span>{compatIssue.actionLabel}</span>
-            </button>
-            <div className="flex flex-col gap-2 mt-2">
+            <div className="flex flex-col gap-2.5 w-full mt-2">
               <button
-                onClick={() => {
-                  setManualOnlyMode(true);
-                  setCompatIssue(null);
-                }}
-                className="text-xs text-neutral-300 hover:text-amber-300 underline underline-offset-4"
+                onClick={handleRetryMicPermission}
+                className="w-full py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-sm flex items-center justify-center gap-2 shadow-lg transition"
               >
-                마이크 없이 수동 스크롤로만 사용하기
+                <Mic size={17} />
+                <span>{compatIssue?.actionLabel}</span>
               </button>
               <button
-                onClick={() => {
-                  setManualOnlyMode(true);
-                  setCruiseSpeed(2);
-                  setCompatIssue(null);
-                }}
-                className="text-xs text-emerald-400 hover:text-emerald-300 underline underline-offset-4"
+                onClick={() => handleEnterWithoutMic(0)}
+                className="w-full py-3 px-4 rounded-xl bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 text-neutral-100 font-semibold text-sm flex items-center justify-center gap-2 transition"
               >
-                마이크 없이 자동 정속 스크롤(2x)로 시작하기
+                <Compass size={17} className="text-sky-400" />
+                <span>마이크 없이 수동 스크롤로만 사용하기</span>
+              </button>
+              <button
+                onClick={() => handleEnterWithoutMic(2)}
+                className="w-full py-3 px-4 rounded-xl bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 text-amber-300 font-semibold text-sm flex items-center justify-center gap-2 transition"
+              >
+                <Play size={17} />
+                <span>마이크 없이 자동 정속 스크롤(2x)로 시작하기</span>
               </button>
             </div>
           </div>
@@ -689,7 +701,7 @@ export default function App() {
         )}
       </main>
 
-      {segments.length > 0 && isManualScroll && compatIssue?.type !== 'mic_denied' && (
+      {segments.length > 0 && isManualScroll && !showMicDeniedView && (
         <button
           onClick={resumeAutoScroll}
           className={`fixed ${
@@ -701,7 +713,7 @@ export default function App() {
         </button>
       )}
 
-      {totalCount > 0 && readCount === totalCount && !isManualScroll && !donateDismissed && !showDonateModal && compatIssue?.type !== 'mic_denied' && (
+      {totalCount > 0 && readCount === totalCount && !isManualScroll && !donateDismissed && !showDonateModal && !showMicDeniedView && (
         <div
           className={`fixed ${
             SHOW_DEBUG_BAR ? 'bottom-16' : 'bottom-6'
