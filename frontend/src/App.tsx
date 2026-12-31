@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
-  Mic, MicOff, Upload, FileText, ZoomIn, ZoomOut, PauseCircle, X, Compass, FlipHorizontal, Coffee, Globe, Check, AlertTriangle, ExternalLink
+  Mic, MicOff, Upload, FileText, ZoomIn, ZoomOut, PauseCircle, X, Compass, FlipHorizontal, Coffee, Globe, Check, AlertTriangle, ExternalLink, Play, Pause
 } from 'lucide-react';
 import {
   useScriptMatcher,
@@ -26,8 +26,8 @@ const SHOW_DEBUG_BAR = false;
 const GOOGLE_PLAY_APP_URL = buildPlayStoreUrl('kr.timefire.app.floorprompter');
 
 // QR 자동 해독 미지원 브라우저용 예비 링크 및 해외 후원 링크 (본인 링크로 교체하세요)
-const FALLBACK_KAKAOPAY_URL = 'https://kakaopay.com';
-const BUYMEACOFFEE_URL = 'https://buymeacoffee.com';
+const FALLBACK_KAKAOPAY_URL = 'https://qr.kakaopay.com/FGDbCsblW';
+const BUYMEACOFFEE_URL = 'https://buymeacoffee.com/timefire';
 
 const LANG_OPTIONS: { code: SupportedLang; short: string; name: string }[] = [
   { code: 'ko-KR', short: 'KO', name: '한국어' },
@@ -50,6 +50,10 @@ export default function App() {
   const [rawText, setRawText] = useState<string>('');
   const [isMirrored, setIsMirrored] = useState<boolean>(false);
   const [compatIssue, setCompatIssue] = useState<CompatibilityIssue | null>(null);
+
+  // 마이크 없는 환경을 위한 수동 모드 및 자동 정속 스크롤(0: 꺼짐, 1~5: 배속)
+  const [manualOnlyMode, setManualOnlyMode] = useState<boolean>(false);
+  const [cruiseSpeed, setCruiseSpeed] = useState<number>(0);
 
   const langMenuRef = useRef<HTMLDivElement | null>(null);
 
@@ -96,7 +100,7 @@ export default function App() {
     resumeAutoScroll,
     resetScrollTop,
     getVisibleSegmentRange,
-  } = useAutoScroll(segments.length, activeStateRef, isListeningRef);
+  } = useAutoScroll(segments.length, activeStateRef, isListeningRef, cruiseSpeed);
 
   // 3. 음성 인식 및 6단어 FIFO 슬라이싱 훅
   const handleSliceReady = useCallback(
@@ -126,23 +130,26 @@ export default function App() {
 
   isListeningRef.current = isRecording;
 
-  // 마이크 권한 거부 시 첫 페이지로 자동 복귀하여 권한 안내 화면 표시
+  // 마이크 권한 거부 시 대본(segments)은 유지하고 녹음만 중지
   useEffect(() => {
-    if (compatIssue?.type === 'mic_denied' && segments.length > 0) {
+    if (compatIssue?.type === 'mic_denied') {
       stopRecording();
-      setSegments([]);
-      resetScrollTop();
     }
-  }, [compatIssue, segments.length, stopRecording, resetScrollTop]);
+  }, [compatIssue, stopRecording]);
 
-  // 첫 페이지에서 마이크 권한 재요청 핸들러
+  // 마이크 권한 재요청 핸들러
   const handleRetryMicPermission = async () => {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       stream.getTracks().forEach((track) => track.stop());
+      setManualOnlyMode(false);
+      setCruiseSpeed(0);
       setCompatIssue(null);
+      if (segments.length > 0) {
+        startRecordingWithLang(lang);
+      }
     } catch {
-      alert('아직 마이크 권한이 허용되지 않았습니다.\n기기 설정(앱 정보 → 권한 → 마이크) 또는 브라우저 주소창에서 마이크를 허용해 주세요.');
+      alert('아직 마이크 권한이 허용되지 않았습니다.\n브라우저 주소창 왼쪽 설정 아이콘 또는 기기 앱 설정에서 마이크를 허용해 주세요.');
     }
   };
 
@@ -212,7 +219,7 @@ export default function App() {
     }
   }, []);
 
-  // 완독 자동 종료가 이미 한 번 실행되었는지 기록 (재시작 시 다시 꺼지는 버그 방지)
+  // 완독 자동 종료가 이미 한 번 실행되었는지 기록
   const hasAutoFinishedRef = useRef<boolean>(false);
 
   // 마지막 문장 100% 완독 시 최초 1회만 자동 일시정지
@@ -257,10 +264,13 @@ export default function App() {
       setDonateDismissed(false);
       moveCursorToSegment(0);
       resetScrollTop();
-      startRecordingWithLang(detectedLang);
       hasAutoFinishedRef.current = false;
+
+      if (!manualOnlyMode && cruiseSpeed === 0) {
+        startRecordingWithLang(detectedLang);
+      }
     },
-    [moveCursorToSegment, resetScrollTop, startRecordingWithLang]
+    [moveCursorToSegment, resetScrollTop, startRecordingWithLang, manualOnlyMode, cruiseSpeed]
   );
 
   const handleFileProcess = async (file: File) => {
@@ -299,7 +309,12 @@ export default function App() {
 
       if (e.code === 'Space') {
         e.preventDefault();
-        toggleRecording();
+        if (manualOnlyMode || cruiseSpeed > 0) {
+          setCruiseSpeed((prev) => (prev > 0 ? 0 : 2));
+          resumeAutoScroll();
+        } else {
+          toggleRecording();
+        }
       } else if (e.code === 'ArrowUp' && segments.length > 0) {
         e.preventDefault();
         moveCursorToSegment(Math.max(0, activeId - 1));
@@ -314,7 +329,7 @@ export default function App() {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [showPasteModal, showDonateModal, compatIssue, toggleRecording, segments.length, activeId, moveCursorToSegment, resumeAutoScroll]);
+  }, [showPasteModal, showDonateModal, compatIssue, toggleRecording, segments.length, activeId, moveCursorToSegment, resumeAutoScroll, manualOnlyMode, cruiseSpeed]);
 
   const totalCount = segments.length;
   const readCount = totalCount > 0 ? activeId + 1 : 0;
@@ -332,8 +347,12 @@ export default function App() {
     if (!isRecording) {
       return (
         <button
-          onClick={() => startRecordingWithLang(lang)}
-          title="음성 추적 일시정지됨 (클릭 또는 Space로 재개)"
+          onClick={() => {
+            setManualOnlyMode(false);
+            setCruiseSpeed(0);
+            startRecordingWithLang(lang);
+          }}
+          title="음성 추적 꺼짐 (클릭하여 마이크 음성 추적 시작)"
           className="w-9 h-9 rounded-full bg-neutral-800 hover:bg-neutral-700 text-neutral-400 flex items-center justify-center shrink-0 transition"
         >
           <MicOff size={17} />
@@ -425,6 +444,40 @@ export default function App() {
               )}
             </div>
 
+            {/* 자동 정속 스크롤 컨트롤 (대본이 있을 때 표시) */}
+            {totalCount > 0 && (
+              <div className="h-9 flex items-center bg-neutral-800 rounded px-1 shrink-0">
+                <button
+                  onClick={() => {
+                    if (cruiseSpeed > 0) {
+                      setCruiseSpeed(0);
+                    } else {
+                      stopRecording();
+                      setManualOnlyMode(true);
+                      resumeAutoScroll();
+                      setCruiseSpeed(2);
+                    }
+                  }}
+                  title={cruiseSpeed > 0 ? '정속 스크롤 일시정지' : '자동 정속 스크롤 시작 (마이크 불필요)'}
+                  className={`px-2 py-1 rounded text-xs font-medium flex items-center gap-1 transition ${
+                    cruiseSpeed > 0 ? 'bg-emerald-600 text-white font-bold' : 'text-neutral-300 hover:text-amber-300'
+                  }`}
+                >
+                  {cruiseSpeed > 0 ? <Pause size={13} /> : <Play size={13} />}
+                  <span className="hidden sm:inline">{cruiseSpeed > 0 ? `${cruiseSpeed}x` : '정속'}</span>
+                </button>
+                {cruiseSpeed > 0 && (
+                  <button
+                    onClick={() => setCruiseSpeed((s) => (s >= 5 ? 1 : s + 1))}
+                    title="정속 스크롤 속도 변경 (1x~5x)"
+                    className="px-1.5 py-1 text-[11px] font-mono text-amber-300 hover:text-amber-200"
+                  >
+                    +속도
+                  </button>
+                )}
+              </div>
+            )}
+
             {totalCount > 0 && (
               <span className="font-mono text-xs text-neutral-400 tabular-nums hidden md:inline">
                 <strong className="text-amber-400">{readCount}</strong>/{totalCount} ({progressPercent}%)
@@ -510,53 +563,92 @@ export default function App() {
         style={{ transform: isMirrored ? 'scaleX(-1)' : 'none' }}
         className="flex-1 overflow-y-auto px-4 sm:px-6 md:px-10 pt-[38vh] pb-[64vh] transition-transform duration-200 z-0"
       >
-        {segments.length === 0 ? (
-          compatIssue?.type === 'mic_denied' ? (
-            <div className="flex flex-col items-center justify-center gap-4 text-neutral-300 -mt-[15vh] text-center max-w-md mx-auto px-4">
-              <div className="w-14 h-14 rounded-full bg-amber-500/20 text-amber-400 flex items-center justify-center">
-                <MicOff size={28} />
-              </div>
-              <h2 className="text-lg sm:text-xl font-bold text-neutral-100">{compatIssue.title}</h2>
-              <p className="text-xs sm:text-sm text-neutral-400 leading-relaxed">
-                {compatIssue.description}
-              </p>
+        {compatIssue?.type === 'mic_denied' ? (
+          <div className="flex flex-col items-center justify-center gap-4 text-neutral-300 -mt-[15vh] text-center max-w-md mx-auto px-4">
+            <div className="w-14 h-14 rounded-full bg-amber-500/20 text-amber-400 flex items-center justify-center">
+              <MicOff size={28} />
+            </div>
+            <h2 className="text-lg sm:text-xl font-bold text-neutral-100">{compatIssue.title}</h2>
+            <p className="text-xs sm:text-sm text-neutral-400 leading-relaxed">
+              {compatIssue.description}
+            </p>
+            <button
+              onClick={handleRetryMicPermission}
+              className="mt-2 px-6 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-sm flex items-center gap-2 shadow-lg transition"
+            >
+              <Mic size={17} />
+              <span>{compatIssue.actionLabel}</span>
+            </button>
+            <div className="flex flex-col gap-2 mt-2">
               <button
-                onClick={handleRetryMicPermission}
-                className="mt-2 px-6 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-sm flex items-center gap-2 shadow-lg transition"
-              >
-                <Mic size={17} />
-                <span>{compatIssue.actionLabel}</span>
-              </button>
-              <button
-                onClick={() => setCompatIssue(null)}
-                className="text-xs text-neutral-500 hover:text-neutral-300 underline underline-offset-4 mt-1"
+                onClick={() => {
+                  setManualOnlyMode(true);
+                  setCompatIssue(null);
+                }}
+                className="text-xs text-neutral-300 hover:text-amber-300 underline underline-offset-4"
               >
                 마이크 없이 수동 스크롤로만 사용하기
               </button>
-            </div>
-          ) : (
-            <div className="flex flex-col items-center justify-center gap-4 text-neutral-400 -mt-[15vh] text-center">
-              <p className="text-base sm:text-lg">PDF, DOCX, MD, TXT 파일을 화면에 끌어다 놓거나</p>
               <button
-                onClick={() => setShowPasteModal(true)}
-                className="px-5 py-2.5 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-neutral-100 font-medium text-sm sm:text-base"
+                onClick={() => {
+                  setManualOnlyMode(true);
+                  setCruiseSpeed(2);
+                  setCompatIssue(null);
+                }}
+                className="text-xs text-emerald-400 hover:text-emerald-300 underline underline-offset-4"
               >
-                여기를 눌러 일반 텍스트 직접 붙여넣기
+                마이크 없이 자동 정속 스크롤(2x)로 시작하기
               </button>
-              <p className="text-xs text-neutral-500 mt-2">
-                모든 대본과 음성은 서버에 저장되지 않고 내 브라우저에서만 안전하게 처리됩니다.
-              </p>
-              <a
-                href={GOOGLE_PLAY_APP_URL}
-                target="_blank"
-                rel="noreferrer"
-                className="mt-4 inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-neutral-900 hover:bg-neutral-800 border border-neutral-800 text-xs text-neutral-300 transition"
-              >
-                <span>Google Play 스토어에서 공식 앱 받기</span>
-                <ExternalLink size={13} className="text-neutral-500" />
-              </a>
             </div>
-          )
+          </div>
+        ) : segments.length === 0 ? (
+          <div className="flex flex-col items-center justify-center gap-4 text-neutral-400 -mt-[15vh] text-center">
+            <p className="text-base sm:text-lg">PDF, DOCX, MD, TXT 파일을 화면에 끌어다 놓거나</p>
+            <button
+              onClick={() => setShowPasteModal(true)}
+              className="px-5 py-2.5 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-neutral-100 font-medium text-sm sm:text-base"
+            >
+              여기를 눌러 일반 텍스트 직접 붙여넣기
+            </button>
+
+            <div className="flex flex-wrap items-center justify-center gap-2 mt-1">
+              <button
+                onClick={() => {
+                  setManualOnlyMode(false);
+                  setCruiseSpeed(0);
+                  setShowPasteModal(true);
+                }}
+                className="px-3.5 py-1.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/25 text-xs font-medium flex items-center gap-1.5 transition"
+              >
+                <Mic size={13} />
+                <span>실시간 음성 추적으로 시작</span>
+              </button>
+              <button
+                onClick={() => {
+                  setManualOnlyMode(true);
+                  setCruiseSpeed(2);
+                  setShowPasteModal(true);
+                }}
+                className="px-3.5 py-1.5 rounded-full bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 text-neutral-300 text-xs font-medium flex items-center gap-1.5 transition"
+              >
+                <Play size={13} />
+                <span>마이크 없이 자동 정속 스크롤로 시작</span>
+              </button>
+            </div>
+
+            <p className="text-xs text-neutral-500 mt-2">
+              모든 대본과 음성은 서버에 저장되지 않고 내 브라우저에서만 안전하게 처리됩니다.
+            </p>
+            <a
+              href={GOOGLE_PLAY_APP_URL}
+              target="_blank"
+              rel="noreferrer"
+              className="mt-3 inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-neutral-900 hover:bg-neutral-800 border border-neutral-800 text-xs text-neutral-300 transition"
+            >
+              <span>Google Play 스토어에서 공식 앱 받기</span>
+              <ExternalLink size={13} className="text-neutral-500" />
+            </a>
+          </div>
         ) : (
           <div
             style={{
@@ -597,7 +689,7 @@ export default function App() {
         )}
       </main>
 
-      {segments.length > 0 && isManualScroll && (
+      {segments.length > 0 && isManualScroll && compatIssue?.type !== 'mic_denied' && (
         <button
           onClick={resumeAutoScroll}
           className={`fixed ${
@@ -609,7 +701,7 @@ export default function App() {
         </button>
       )}
 
-      {totalCount > 0 && readCount === totalCount && !isManualScroll && !donateDismissed && !showDonateModal && (
+      {totalCount > 0 && readCount === totalCount && !isManualScroll && !donateDismissed && !showDonateModal && compatIssue?.type !== 'mic_denied' && (
         <div
           className={`fixed ${
             SHOW_DEBUG_BAR ? 'bottom-16' : 'bottom-6'
@@ -651,7 +743,7 @@ export default function App() {
         />
       )}
 
-      {/* 호환성 안내 모달 (Chrome 업데이트 / Google 음성 엔진 누락 전용) */}
+      {/* 호환성 안내 모달 */}
       {compatIssue && compatIssue.type !== 'mic_denied' && (
         <div className="fixed inset-0 z-50 bg-neutral-950/95 flex items-center justify-center p-6">
           <div className="bg-neutral-900 border border-amber-500/40 rounded-2xl max-w-md w-full p-6 text-center flex flex-col items-center gap-4 shadow-2xl">

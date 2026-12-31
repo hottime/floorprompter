@@ -17,6 +17,23 @@ export const buildPlayStoreUrl = (packageId: string) => {
   return ['https:/', 'google.com', 'store', 'apps', 'details?id=' + packageId].join('/');
 };
 
+const getMicPermissionGuide = (isDeniedEvent: boolean): string => {
+  const isStandaloneApp =
+    typeof window !== 'undefined' &&
+    (window.matchMedia('(display-mode: standalone)').matches ||
+      document.referrer.startsWith('android-app://'));
+
+  if (isStandaloneApp) {
+    return isDeniedEvent
+      ? '실시간 음성 추적을 사용하려면 마이크 허용이 필요합니다. [기기 설정 → 앱 → FloorPrompter → 권한 → 마이크 허용]에서 마이크를 켠 뒤 아래 버튼을 눌러주세요.'
+      : '실시간 음성 추적을 위해 마이크 권한을 허용해 주세요. [기기 설정 → 앱 → FloorPrompter → 권한 → 마이크 허용]에서 설정할 수 있습니다.';
+  }
+
+  return isDeniedEvent
+    ? '실시간 음성 추적을 사용하려면 마이크 허용이 필요합니다. 브라우저 주소창 왼쪽 설정(자물쇠/튜닝) 아이콘에서 마이크를 "허용"으로 바꾼 뒤 아래 버튼을 눌러주세요. (앱 실행 시 기기 앱 설정 → 권한)'
+    : '실시간 음성 추적을 위해 마이크 권한을 허용해 주세요. 브라우저 주소창 왼쪽 설정(자물쇠/튜닝) 아이콘을 눌러 마이크를 허용할 수 있습니다.';
+};
+
 export const PLAY_STORE_CHROME_URL = buildPlayStoreUrl('com.android.chrome');
 export const PLAY_STORE_SPEECH_URL = buildPlayStoreUrl('com.google.android.tts');
 
@@ -110,7 +127,6 @@ export function useSpeechRecognition({
       const shortLabel = targetLang === 'en-US' ? 'EN' : targetLang === 'ja-JP' ? 'JA' : targetLang === 'zh-CN' ? 'ZH' : 'KO';
       setDebugSlice(`[${shortLabel} 듣는 중] ${fifoWordsRef.current.join(' ')}`);
 
-      // 마이크 권한 상태 사전 점검 (권한 미체크/거부와 크롬 엔진 오류를 명확히 분리)
       const checkMicPermission = async (): Promise<'granted' | 'denied' | 'prompt'> => {
         try {
           if (navigator.permissions && navigator.permissions.query) {
@@ -130,8 +146,7 @@ export function useSpeechRecognition({
           onCompatIssue({
             type: 'mic_denied',
             title: '마이크 사용 권한이 필요합니다',
-            description:
-              '실시간 음성 추적을 위해 마이크 권한을 허용해 주세요. [기기 설정 → 앱 → FloorPrompter → 권한 → 마이크 허용] 또는 브라우저 주소창 설정에서 허용할 수 있습니다.',
+            description: getMicPermissionGuide(false),
             actionLabel: '마이크 권한 다시 확인하기',
             actionUrl: '',
           });
@@ -147,7 +162,6 @@ export function useSpeechRecognition({
         let audioStarted = false;
         const isAndroid = /android/i.test(navigator.userAgent);
 
-        // 이미 마이크 권한이 '허용(granted)'된 상태인데도 응답이 없을 때만 크롬/음성 엔진 문제로 판단
         if (isAndroid && micState === 'granted') {
           watchdogTimerRef.current = window.setTimeout(() => {
             if (!audioStarted && isRecordingRef.current) {
@@ -176,7 +190,6 @@ export function useSpeechRecognition({
           audioStarted = true;
           const totalLen = event.results.length;
 
-          // 최근 결과 조각들에서 단어를 추출하여 6단어 FIFO 슬라이딩 윈도우 유지
           const streamParts: string[] = [];
           const startIdx = Math.max(0, totalLen - 4);
           for (let i = startIdx; i < totalLen; i++) {
@@ -215,8 +228,7 @@ export function useSpeechRecognition({
             onCompatIssue({
               type: 'mic_denied',
               title: '마이크 사용 권한이 거부되었습니다',
-              description:
-                '실시간 음성 추적을 사용하려면 마이크 허용이 필요합니다. [기기 설정 → 앱 → FloorPrompter → 권한 → 마이크 허용] 또는 브라우저 주소창 설정에서 마이크를 켠 뒤 아래 버튼을 눌러주세요.',
+              description: getMicPermissionGuide(true),
               actionLabel: '마이크 권한 다시 확인하기',
               actionUrl: '',
             });

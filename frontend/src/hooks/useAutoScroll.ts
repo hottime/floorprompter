@@ -3,7 +3,8 @@ import { useState, useRef, useEffect, useCallback } from 'react';
 export function useAutoScroll(
   segmentsLength: number,
   activeStateRef: React.MutableRefObject<{ activeId: number; subProgress: number }>,
-  isActiveSpeechRef?: React.MutableRefObject<boolean>
+  isActiveSpeechRef?: React.MutableRefObject<boolean>,
+  cruiseSpeed: number = 0
 ) {
   const [isManualScroll, setIsManualScroll] = useState<boolean>(false);
   const manualScrollRef = useRef<boolean>(false);
@@ -61,7 +62,7 @@ export function useAutoScroll(
     return { start, end };
   }, [segmentsLength]);
 
-  // 60fps 단방향 엔딩 크레딧 스크롤 루프 (절대 뒤로 끌어내리지 않아 출렁거림 0%)
+  // 60fps 단방향 엔딩 크레딧 스크롤 루프 (음성 추적 + 정속 스크롤 겸용)
   useEffect(() => {
     let animationFrameId: number;
     let lastTime = performance.now();
@@ -75,44 +76,53 @@ export function useAutoScroll(
         if (manualScrollRef.current) {
           virtualScrollRef.current = container.scrollTop;
         } else {
-          const { activeId: curId, subProgress: curProg } = activeStateRef.current;
-          const activeEl = spanRefs.current[curId];
+          const maxScroll = Math.max(0, container.scrollHeight - container.clientHeight);
 
-          if (activeEl) {
-            const containerRect = container.getBoundingClientRect();
-            const elRect = activeEl.getBoundingClientRect();
-
-            // 기준선: 화면 상단 36% (약 2/5 지점)
-            const targetY = containerRect.top + containerRect.height * 0.36;
-            // 상한선: 화면 상단 22% (약 1/5 지점 — 여기에 닿으면 내려가지 않고 부드럽게 정지 대기)
-            const stopCeilingY = containerRect.top + containerRect.height * 0.22;
-
-            const innerOffset = elRect.height > 80 ? elRect.height * curProg * 0.5 : 0;
-            const currentY = elRect.top + innerOffset;
-            const errorPx = currentY - targetY;
-
-            const maxScroll = Math.max(0, container.scrollHeight - container.clientHeight);
-            let delta = 0;
-
-            if (errorPx > 4) {
-              // 1) 읽는 줄이 2/5(36%) 지점보다 아래에 있으면 부드럽게 위로 끌어올림
-              const speedFactor = errorPx > 120 ? 3.8 : 2.0;
-              delta = errorPx * speedFactor * dt;
-            } else if (isActiveSpeechRef?.current && elRect.top > stopCeilingY) {
-              // 2) 22%~36% 구역 안에서는 단방향 엔딩 크레딧 속도로 서서히 위로만 상승
-              // 상한선(22%)에 가까워질수록 속도를 0으로 부드럽게 감속하여 턱 걸림 없이 정지
-              const remainingSpace = elRect.top - stopCeilingY;
-              const easeFactor = Math.min(1, remainingSpace / 40);
-              delta = 14 * easeFactor * dt;
-            }
-            // 3) elRect.top <= stopCeilingY 인 경우: delta = 0 (아래로 역주행하지 않고 제자리 대기)
-
+          // 모드 A: 마이크 없는 환경을 위한 자동 정속 스크롤 (cruiseSpeed > 0)
+          if (cruiseSpeed > 0) {
+            const pxPerSec = 22 + cruiseSpeed * 18; // 1단계: 40px/s ~ 5단계: 112px/s
+            const delta = pxPerSec * dt;
             if (delta > 0.01) {
               virtualScrollRef.current = Math.min(
                 maxScroll,
                 Math.max(0, virtualScrollRef.current + delta)
               );
               container.scrollTop = virtualScrollRef.current;
+            }
+          } else {
+            // 모드 B: 기본 실시간 음성 추적 36% 기준선 / 22% 상한선 감속 스크롤
+            const { activeId: curId, subProgress: curProg } = activeStateRef.current;
+            const activeEl = spanRefs.current[curId];
+
+            if (activeEl) {
+              const containerRect = container.getBoundingClientRect();
+              const elRect = activeEl.getBoundingClientRect();
+
+              const targetY = containerRect.top + containerRect.height * 0.36;
+              const stopCeilingY = containerRect.top + containerRect.height * 0.22;
+
+              const innerOffset = elRect.height > 80 ? elRect.height * curProg * 0.5 : 0;
+              const currentY = elRect.top + innerOffset;
+              const errorPx = currentY - targetY;
+
+              let delta = 0;
+
+              if (errorPx > 4) {
+                const speedFactor = errorPx > 120 ? 3.8 : 2.0;
+                delta = errorPx * speedFactor * dt;
+              } else if (isActiveSpeechRef?.current && elRect.top > stopCeilingY) {
+                const remainingSpace = elRect.top - stopCeilingY;
+                const easeFactor = Math.min(1, remainingSpace / 40);
+                delta = 14 * easeFactor * dt;
+              }
+
+              if (delta > 0.01) {
+                virtualScrollRef.current = Math.min(
+                  maxScroll,
+                  Math.max(0, virtualScrollRef.current + delta)
+                );
+                container.scrollTop = virtualScrollRef.current;
+              }
             }
           }
         }
@@ -122,7 +132,7 @@ export function useAutoScroll(
 
     animationFrameId = requestAnimationFrame(smoothScrollLoop);
     return () => cancelAnimationFrame(animationFrameId);
-  }, [activeStateRef, isActiveSpeechRef]);
+  }, [activeStateRef, isActiveSpeechRef, cruiseSpeed]);
 
   return {
     containerRef,
